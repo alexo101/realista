@@ -376,7 +376,7 @@ export interface IStorage {
   getEffectiveSectionVisibility(agentId: number): Promise<EffectiveSectionVisibility>;
   updateAgencySectionVisibility(agencyId: number, patch: StoredSectionVisibility): Promise<StoredSectionVisibility | undefined>;
   updateAgentSectionVisibility(agentId: number, patch: StoredSectionVisibility): Promise<StoredSectionVisibility | undefined>;
-  getSectionVisibilityOverview(query?: string): Promise<SectionVisibilityOverview>;
+  getSectionVisibilityOverview(query?: string, type?: "agencies" | "independentAgents"): Promise<SectionVisibilityOverview>;
   getAgencySubscription(agencyId: number): Promise<{ subscriptionPlan: string | null; isYearlyBilling: boolean | null; seatsLimit: number | null }>;
   addAgentToAgencyAtomic(agencyId: number, agentId: number, role: 'admin' | 'member', triggeredBy: number): Promise<AgencyAgent>;
 
@@ -4277,13 +4277,34 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
-  async getSectionVisibilityOverview(query?: string): Promise<SectionVisibilityOverview> {
-    const searchQuery = query?.trim() ? `%${query.trim().toLowerCase()}%` : null;
-    const agentSearch = searchQuery
-      ? sql`(LOWER(COALESCE(${agents.name}, '') || ' ' || COALESCE(${agents.surname}, '')) LIKE ${searchQuery} OR LOWER(${agents.email}) LIKE ${searchQuery})`
+  async getSectionVisibilityOverview(
+    query?: string,
+    type?: "agencies" | "independentAgents",
+  ): Promise<SectionVisibilityOverview> {
+    const needle = query?.trim().toLowerCase() || null;
+    const agentSearch = needle
+      ? sql`(POSITION(${needle} IN LOWER(COALESCE(${agents.name}, '') || ' ' || COALESCE(${agents.surname}, ''))) > 0 OR POSITION(${needle} IN LOWER(${agents.email})) > 0)`
       : undefined;
 
-    const memberRows = await db
+    const agencySearch = needle
+      ? sql`(
+          POSITION(${needle} IN LOWER(${agencies.agencyName})) > 0
+          OR POSITION(${needle} IN LOWER(COALESCE(${agencies.city}, ''))) > 0
+          OR EXISTS (
+            SELECT 1 FROM agency_agents AS search_membership
+            JOIN agents AS search_agent ON search_agent.id = search_membership.agent_id
+            WHERE search_membership.agency_id = ${agencies.id}
+              AND search_membership.left_at IS NULL
+              AND search_agent.deleted_at IS NULL
+              AND (
+                POSITION(${needle} IN LOWER(COALESCE(search_agent.name, '') || ' ' || COALESCE(search_agent.surname, ''))) > 0
+                OR POSITION(${needle} IN LOWER(search_agent.email)) > 0
+              )
+          )
+        )`
+      : undefined;
+
+    const memberRows = type === "independentAgents" ? [] : await db
       .select({
         agencyId: agencies.id,
         agencyName: agencies.agencyName,
@@ -4302,7 +4323,7 @@ export class DatabaseStorage implements IStorage {
         and(eq(agencyAgents.agencyId, agencies.id), isNull(agencyAgents.leftAt)),
       )
       .leftJoin(agents, and(eq(agencyAgents.agentId, agents.id), isNull(agents.deletedAt)))
-      .where(isNull(agencies.deletedAt))
+      .where(and(isNull(agencies.deletedAt), agencySearch))
       .orderBy(agencies.agencyName, desc(agencyAgents.role), agents.name);
 
     const agencyMap = new Map<number, SectionVisibilityOverview["agencies"][number]>();
@@ -4330,18 +4351,7 @@ export class DatabaseStorage implements IStorage {
       }
     }
 
-    let agencyList = Array.from(agencyMap.values());
-    if (searchQuery) {
-      const needle = searchQuery.slice(1, -1);
-      agencyList = agencyList.filter(
-        (agency) =>
-          agency.agencyName.toLowerCase().includes(needle) ||
-          (agency.city || "").toLowerCase().includes(needle) ||
-          agency.agents.some((agent) =>
-            `${agent.name || ""} ${agent.surname || ""} ${agent.email}`.toLowerCase().includes(needle),
-          ),
-      );
-    }
+    const agencyList = Array.from(agencyMap.values());
 
     const independentConditions = [
       isNull(agents.deletedAt),
@@ -4350,7 +4360,7 @@ export class DatabaseStorage implements IStorage {
     ];
     if (agentSearch) independentConditions.push(agentSearch);
 
-    const independentRows = await db
+    const independentRows = type === "agencies" ? [] : await db
       .select({
         id: agents.id,
         name: agents.name,
@@ -4360,8 +4370,7 @@ export class DatabaseStorage implements IStorage {
       })
       .from(agents)
       .where(and(...independentConditions))
-      .orderBy(agents.name)
-      .limit(200);
+      .orderBy(agents.name);
 
     return {
       agencies: agencyList,

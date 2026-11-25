@@ -23,6 +23,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   SECTION_KEYS,
@@ -95,25 +96,27 @@ export function SectionVisibilityManager() {
   const { t } = useLanguage();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [tab, setTab] = useState<"agencies" | "independentAgents">("agencies");
+  const [searches, setSearches] = useState({ agencies: "", independentAgents: "" });
+  const search = searches[tab];
+  const [debouncedSearch, setDebouncedSearch] = useState({ tab, value: "" });
 
   useEffect(() => {
-    const timeout = setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    const timeout = setTimeout(() => setDebouncedSearch({ tab, value: search.trim() }), 300);
     return () => clearTimeout(timeout);
-  }, [search]);
+  }, [search, tab]);
 
-  const url = debouncedSearch
-    ? `/api/super-admin/section-visibility?query=${encodeURIComponent(debouncedSearch)}`
-    : "/api/super-admin/section-visibility";
+  const ready = !!search.trim() && debouncedSearch.tab === tab && debouncedSearch.value === search.trim();
+  const queryKey = ["/api/super-admin/section-visibility", tab, debouncedSearch.value];
 
   const overviewQuery = useQuery<Overview>({
-    queryKey: [url],
-    queryFn: async () => {
-      const response = await fetch(url, { credentials: "include" });
-      if (!response.ok) throw new Error(await response.text());
-      return response.json();
-    },
+    queryKey,
+    enabled: ready,
+    queryFn: () => apiRequest("GET", `/api/super-admin/section-visibility?${new URLSearchParams({
+      query: debouncedSearch.value,
+      type: tab,
+    })}`),
+    staleTime: 0,
   });
 
   const mutation = useMutation({
@@ -126,21 +129,22 @@ export function SectionVisibilityManager() {
         patch,
       ),
     onMutate: async ({ target, patch }) => {
-      await queryClient.cancelQueries({ queryKey: [url] });
-      const previous = queryClient.getQueryData<Overview>([url]);
+      await queryClient.cancelQueries({ queryKey });
+      const previous = queryClient.getQueryData<Overview>(queryKey);
       if (previous) {
-        queryClient.setQueryData<Overview>([url], applyPatch(previous, target, patch));
+        queryClient.setQueryData<Overview>(queryKey, applyPatch(previous, target, patch));
       }
-      return { previous };
+      return { previous, queryKey };
     },
     onError: (_error, _variables, context) => {
-      if (context?.previous) queryClient.setQueryData([url], context.previous);
+      if (context?.previous) queryClient.setQueryData(context.queryKey, context.previous);
       toast({
         title: t("superAdmin.toasts.error"),
         description: t("superAdmin.visibility.saveFailed"),
         variant: "destructive",
       });
     },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/super-admin/section-visibility"] }),
   });
 
   const update = (target: Target, patch: StoredSectionVisibility) => mutation.mutate({ target, patch });
@@ -204,7 +208,7 @@ export function SectionVisibilityManager() {
           const control = (
             <Switch
               checked={own[key] && !blockedByAgency}
-              disabled={blockedByAgency}
+              disabled={blockedByAgency || mutation.isPending}
               onCheckedChange={(checked) => update(target, { [key]: checked })}
               aria-label={`${label}: ${sectionLabel(key)}`}
               data-testid={`switch-${target.type}-${target.id}-${key}`}
@@ -231,6 +235,7 @@ export function SectionVisibilityManager() {
               size="sm"
               variant="ghost"
               className="h-7 px-2 text-xs"
+               disabled={mutation.isPending}
               onClick={() => update(target, allSectionsPatch(true))}
               data-testid={`button-all-on-${target.type}-${target.id}`}
             >
@@ -240,6 +245,7 @@ export function SectionVisibilityManager() {
               size="sm"
               variant="ghost"
               className="h-7 px-2 text-xs"
+               disabled={mutation.isPending}
               onClick={() => update(target, allSectionsPatch(false))}
               data-testid={`button-all-off-${target.type}-${target.id}`}
             >
@@ -251,7 +257,7 @@ export function SectionVisibilityManager() {
     );
   };
 
-  const data = overviewQuery.data;
+  const data = ready ? overviewQuery.data : undefined;
 
   return (
     <TooltipProvider delayDuration={150}>
@@ -265,21 +271,29 @@ export function SectionVisibilityManager() {
             <p className="text-sm text-muted-foreground">{t("superAdmin.visibility.description")}</p>
           </CardHeader>
           <CardContent className="space-y-4">
+            <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)}>
+              <TabsList>
+                <TabsTrigger value="agencies" data-testid="visibility-tab-agencies">{t("superAdmin.search.agencies")}</TabsTrigger>
+                <TabsTrigger value="independentAgents" data-testid="visibility-tab-independent-agents">{t("superAdmin.visibility.independentAgents")}</TabsTrigger>
+              </TabsList>
+            </Tabs>
             <Input
-              placeholder={t("superAdmin.visibility.searchPlaceholder")}
+              placeholder={t(tab === "agencies" ? "superAdmin.visibility.searchAgencies" : "superAdmin.visibility.searchIndependentAgents")}
+              aria-label={t(tab === "agencies" ? "superAdmin.visibility.searchAgencies" : "superAdmin.visibility.searchIndependentAgents")}
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => setSearches((current) => ({ ...current, [tab]: event.target.value }))}
               data-testid="input-visibility-search"
             />
 
-            {overviewQuery.isLoading && <p className="text-sm text-muted-foreground">{t("superAdmin.loading")}</p>}
-            {overviewQuery.isError && <p className="text-sm text-destructive">{t("superAdmin.error")}</p>}
+            {!search.trim() && <p className="text-sm text-muted-foreground">{t("superAdmin.visibility.searchPrompt")}</p>}
+            {search.trim() && (!ready || overviewQuery.isLoading) && <p className="text-sm text-muted-foreground">{t("superAdmin.loading")}</p>}
+            {ready && overviewQuery.isError && <p className="text-sm text-destructive">{t("superAdmin.error")}</p>}
 
-            {data && data.agencies.length === 0 && !overviewQuery.isLoading && (
+            {tab === "agencies" && data && data.agencies.length === 0 && (
               <p className="text-sm text-muted-foreground">{t("superAdmin.empty")}</p>
             )}
 
-            {data && data.agencies.length > 0 && (
+            {tab === "agencies" && data && data.agencies.length > 0 && (
               <Accordion type="multiple" className="rounded-md border">
                 {data.agencies.map((agency) => {
                   const settings = withSectionDefaults(agency.sectionVisibility);
@@ -332,22 +346,14 @@ export function SectionVisibilityManager() {
                 })}
               </Accordion>
             )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("superAdmin.visibility.independentAgents")}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {data && data.independentAgents.length === 0 ? (
+            {tab === "independentAgents" && data && (data.independentAgents.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t("superAdmin.empty")}</p>
             ) : (
               <div className="overflow-x-auto">
                 <Table>
                   {header}
                   <TableBody>
-                    {(data?.independentAgents || []).map((agent) =>
+                    {data.independentAgents.map((agent) =>
                       renderRow({
                         target: { type: "agent", id: agent.id },
                         label: agentDisplayName(agent),
@@ -358,7 +364,7 @@ export function SectionVisibilityManager() {
                   </TableBody>
                 </Table>
               </div>
-            )}
+            ))}
           </CardContent>
         </Card>
       </div>

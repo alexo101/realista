@@ -6945,7 +6945,14 @@ Gracias!
 
   app.get("/api/super-admin/section-visibility", requireAuth, requireSuperAdmin, async (req, res) => {
     try {
-      const overview = await storage.getSectionVisibilityOverview(req.query.query as string | undefined);
+      const type = req.query.type;
+      if (type !== undefined && type !== "agencies" && type !== "independentAgents") {
+        return res.status(400).json({ message: "Tipo de búsqueda inválido" });
+      }
+      const overview = await storage.getSectionVisibilityOverview(
+        typeof req.query.query === "string" ? req.query.query : undefined,
+        type,
+      );
       res.json(overview);
     } catch (error) {
       console.error("Error fetching section visibility overview:", error);
