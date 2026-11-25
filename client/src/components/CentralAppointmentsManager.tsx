@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useUser } from "@/contexts/user-context";
 import { useToast } from "@/hooks/use-toast";
+import { useSectionVisibility } from "@/hooks/use-section-visibility";
 import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -53,17 +54,11 @@ export function CentralAppointmentsManager({ preSelectedClientId }: CentralAppoi
   const [searchTerm, setSearchTerm] = useState("");
   const [openClientSelector, setOpenClientSelector] = useState(false);
   
-  // Obtener todos los clientes del agente
+  // Obtener los clientes accesibles (propios o de toda la agencia)
+  const { clientsUrl, ready: visibilityReady } = useSectionVisibility();
   const { data: clients = [] } = useQuery<Client[]>({
-    queryKey: ['/api/clients', user?.id],
-    queryFn: async () => {
-      const res = await apiRequest(
-        'GET',
-        `/api/clients?agentId=${user?.id}`
-      );
-      return res.json();
-    },
-    enabled: !!user?.id
+    queryKey: [clientsUrl],
+    enabled: !!user?.id && visibilityReady
   });
   
   // Filtrar clientes según término de búsqueda

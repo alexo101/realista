@@ -303,6 +303,7 @@ export default function ClientDetailPage({ embedded = false }: { embedded?: bool
       await queryClient.invalidateQueries({ queryKey: [`/api/clients/${clientId}`] });
       await queryClient.invalidateQueries({ queryKey: ["/api/clients", clientId] });
       await queryClient.invalidateQueries({ queryKey: [`/api/clients?agentId=${user?.id}`] });
+      await queryClient.invalidateQueries({ queryKey: ["/api/clients?scope=agency"] });
     },
     onError: () => {
       toast({

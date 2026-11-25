@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, ShieldCheck, Users, Home, Search } from "lucide-react";
+import { SectionVisibilityManager } from "@/components/SectionVisibilityManager";
 
 type DashboardStats = {
   totalUsers: number;
@@ -544,14 +545,19 @@ export default function SuperAdminPage() {
         </Card>
 
         <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList className="grid w-full grid-cols-6">
+          <TabsList className="grid w-full grid-cols-7">
             <TabsTrigger value="overview">{t("superAdmin.tabs.overview")}</TabsTrigger>
             <TabsTrigger value="provisioning">{t("superAdmin.tabs.provisioning")}</TabsTrigger>
             <TabsTrigger value="users">{t("superAdmin.tabs.users")}</TabsTrigger>
             <TabsTrigger value="roles">{t("superAdmin.tabs.roles")}</TabsTrigger>
             <TabsTrigger value="listings">{t("superAdmin.tabs.listings")}</TabsTrigger>
             <TabsTrigger value="moderation">{t("superAdmin.tabs.moderation")}</TabsTrigger>
+            <TabsTrigger value="visibility" data-testid="tab-visibility">{t("superAdmin.tabs.visibility")}</TabsTrigger>
           </TabsList>
+
+          <TabsContent value="visibility" className="space-y-4">
+            <SectionVisibilityManager />
+          </TabsContent>
 
           <TabsContent value="provisioning" className="space-y-4">
             <Card>

@@ -135,6 +135,38 @@ import {
   normalizeFeatureTourState,
   type FeatureTourState,
 } from "@shared/feature-tour";
+import {
+  normalizeStoredSectionVisibility,
+  resolveSectionVisibility,
+  type SectionVisibility,
+  type StoredSectionVisibility,
+} from "@shared/section-visibility";
+
+export type EffectiveSectionVisibility = {
+  visibility: SectionVisibility;
+  agencyId: number | null;
+  agencyRole: string | null;
+};
+
+export type SectionVisibilityAgentRow = {
+  id: number;
+  name: string | null;
+  surname: string | null;
+  email: string;
+  role: string | null;
+  sectionVisibility: StoredSectionVisibility;
+};
+
+export type SectionVisibilityOverview = {
+  agencies: Array<{
+    id: number;
+    agencyName: string;
+    city: string | null;
+    sectionVisibility: StoredSectionVisibility;
+    agents: SectionVisibilityAgentRow[];
+  }>;
+  independentAgents: SectionVisibilityAgentRow[];
+};
 import { hashPassword, isPasswordHashed } from "./security/password";
 
 export interface IStorage {
@@ -223,7 +255,7 @@ export interface IStorage {
   getClientByEmail(email: string): Promise<Client | undefined>;
   getClientWithPasswordByEmail(email: string): Promise<Client | undefined>;
   getClientsByAgent(agentId: number): Promise<Client[]>;
-  getClientsByAgency(agencyId: number): Promise<Client[]>;
+  getClientsByAgency(agencyId: number): Promise<Array<Client & { agentName: string | null }>>;
   createClient(client: InsertClient): Promise<Client>;
   updateClient(id: number, client: InsertClient): Promise<Client>;
   updateClientProfile(id: number, profileData: Partial<Client>): Promise<Client | undefined>;
@@ -341,6 +373,10 @@ export interface IStorage {
     agentId: number,
     update: (current: FeatureTourState) => FeatureTourState,
   ): Promise<FeatureTourState>;
+  getEffectiveSectionVisibility(agentId: number): Promise<EffectiveSectionVisibility>;
+  updateAgencySectionVisibility(agencyId: number, patch: StoredSectionVisibility): Promise<StoredSectionVisibility | undefined>;
+  updateAgentSectionVisibility(agentId: number, patch: StoredSectionVisibility): Promise<StoredSectionVisibility | undefined>;
+  getSectionVisibilityOverview(query?: string): Promise<SectionVisibilityOverview>;
   getAgencySubscription(agencyId: number): Promise<{ subscriptionPlan: string | null; isYearlyBilling: boolean | null; seatsLimit: number | null }>;
   addAgentToAgencyAtomic(agencyId: number, agentId: number, role: 'admin' | 'member', triggeredBy: number): Promise<AgencyAgent>;
 
@@ -2809,9 +2845,9 @@ export class DatabaseStorage implements IStorage {
       .orderBy(clients.name);
   }
 
-  async getClientsByAgency(agencyId: number): Promise<Client[]> {
+  async getClientsByAgency(agencyId: number): Promise<Array<Client & { agentName: string | null }>> {
     const agencyAgentsList = await db
-      .select({ agentId: agents.id })
+      .select({ agentId: agents.id, name: agents.name, surname: agents.surname })
       .from(agencyAgents)
       .innerJoin(agents, eq(agencyAgents.agentUuid, agents.uuid))
       .innerJoin(agencies, eq(agencyAgents.agencyUuid, agencies.uuid))
@@ -2820,11 +2856,16 @@ export class DatabaseStorage implements IStorage {
     const agentIds = agencyAgentsList.map(a => a.agentId);
     if (agentIds.length === 0) return [];
 
-    return await db
+    const agentNames = new Map(
+      agencyAgentsList.map((a) => [a.agentId, `${a.name || ""} ${a.surname || ""}`.trim() || null]),
+    );
+
+    const rows = await db
       .select()
       .from(clients)
       .where(inArray(clients.agentId, agentIds))
       .orderBy(clients.name);
+    return rows.map((row) => ({ ...row, agentName: row.agentId != null ? agentNames.get(row.agentId) ?? null : null }));
   }
 
   async createClient(client: InsertClient): Promise<Client> {
@@ -4175,6 +4216,160 @@ export class DatabaseStorage implements IStorage {
       agencyId: agencyAgent?.agencyId || null,
       role: agencyAgent?.role || null,
       agentType: agent.agentType
+    };
+  }
+
+  async getEffectiveSectionVisibility(agentId: number): Promise<EffectiveSectionVisibility> {
+    const [agent] = await db
+      .select({ sectionVisibility: agents.sectionVisibility })
+      .from(agents)
+      .where(eq(agents.id, agentId));
+    if (!agent) throw new Error("Agent not found");
+
+    const [membership] = await db
+      .select({
+        agencyId: agencies.id,
+        role: agencyAgents.role,
+        sectionVisibility: agencies.sectionVisibility,
+      })
+      .from(agencyAgents)
+      .innerJoin(agencies, eq(agencyAgents.agencyId, agencies.id))
+      .where(and(eq(agencyAgents.agentId, agentId), isNull(agencyAgents.leftAt)));
+
+    return {
+      visibility: resolveSectionVisibility(membership?.sectionVisibility, agent.sectionVisibility),
+      agencyId: membership?.agencyId ?? null,
+      agencyRole: membership?.role ?? null,
+    };
+  }
+
+  async updateAgencySectionVisibility(
+    agencyId: number,
+    patch: StoredSectionVisibility,
+  ): Promise<StoredSectionVisibility | undefined> {
+    return await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select({ sectionVisibility: agencies.sectionVisibility })
+        .from(agencies)
+        .where(eq(agencies.id, agencyId))
+        .for("update");
+      if (!row) return undefined;
+      const next = normalizeStoredSectionVisibility({ ...normalizeStoredSectionVisibility(row.sectionVisibility), ...patch });
+      await tx.update(agencies).set({ sectionVisibility: next }).where(eq(agencies.id, agencyId));
+      return next;
+    });
+  }
+
+  async updateAgentSectionVisibility(
+    agentId: number,
+    patch: StoredSectionVisibility,
+  ): Promise<StoredSectionVisibility | undefined> {
+    return await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select({ sectionVisibility: agents.sectionVisibility })
+        .from(agents)
+        .where(eq(agents.id, agentId))
+        .for("update");
+      if (!row) return undefined;
+      const next = normalizeStoredSectionVisibility({ ...normalizeStoredSectionVisibility(row.sectionVisibility), ...patch });
+      await tx.update(agents).set({ sectionVisibility: next }).where(eq(agents.id, agentId));
+      return next;
+    });
+  }
+
+  async getSectionVisibilityOverview(query?: string): Promise<SectionVisibilityOverview> {
+    const searchQuery = query?.trim() ? `%${query.trim().toLowerCase()}%` : null;
+    const agentSearch = searchQuery
+      ? sql`(LOWER(COALESCE(${agents.name}, '') || ' ' || COALESCE(${agents.surname}, '')) LIKE ${searchQuery} OR LOWER(${agents.email}) LIKE ${searchQuery})`
+      : undefined;
+
+    const memberRows = await db
+      .select({
+        agencyId: agencies.id,
+        agencyName: agencies.agencyName,
+        city: agencies.city,
+        agencyVisibility: agencies.sectionVisibility,
+        agentId: agents.id,
+        name: agents.name,
+        surname: agents.surname,
+        email: agents.email,
+        role: agencyAgents.role,
+        agentVisibility: agents.sectionVisibility,
+      })
+      .from(agencies)
+      .leftJoin(
+        agencyAgents,
+        and(eq(agencyAgents.agencyId, agencies.id), isNull(agencyAgents.leftAt)),
+      )
+      .leftJoin(agents, and(eq(agencyAgents.agentId, agents.id), isNull(agents.deletedAt)))
+      .where(isNull(agencies.deletedAt))
+      .orderBy(agencies.agencyName, desc(agencyAgents.role), agents.name);
+
+    const agencyMap = new Map<number, SectionVisibilityOverview["agencies"][number]>();
+    for (const row of memberRows) {
+      let agency = agencyMap.get(row.agencyId);
+      if (!agency) {
+        agency = {
+          id: row.agencyId,
+          agencyName: row.agencyName,
+          city: row.city,
+          sectionVisibility: normalizeStoredSectionVisibility(row.agencyVisibility),
+          agents: [],
+        };
+        agencyMap.set(row.agencyId, agency);
+      }
+      if (row.agentId != null && row.email) {
+        agency.agents.push({
+          id: row.agentId,
+          name: row.name,
+          surname: row.surname,
+          email: row.email,
+          role: row.role,
+          sectionVisibility: normalizeStoredSectionVisibility(row.agentVisibility),
+        });
+      }
+    }
+
+    let agencyList = Array.from(agencyMap.values());
+    if (searchQuery) {
+      const needle = searchQuery.slice(1, -1);
+      agencyList = agencyList.filter(
+        (agency) =>
+          agency.agencyName.toLowerCase().includes(needle) ||
+          (agency.city || "").toLowerCase().includes(needle) ||
+          agency.agents.some((agent) =>
+            `${agent.name || ""} ${agent.surname || ""} ${agent.email}`.toLowerCase().includes(needle),
+          ),
+      );
+    }
+
+    const independentConditions = [
+      isNull(agents.deletedAt),
+      inArray(agents.agentType, ["independent", "agency_member"]),
+      sql`NOT EXISTS (SELECT 1 FROM ${agencyAgents} WHERE ${agencyAgents.agentId} = ${agents.id} AND ${agencyAgents.leftAt} IS NULL)`,
+    ];
+    if (agentSearch) independentConditions.push(agentSearch);
+
+    const independentRows = await db
+      .select({
+        id: agents.id,
+        name: agents.name,
+        surname: agents.surname,
+        email: agents.email,
+        sectionVisibility: agents.sectionVisibility,
+      })
+      .from(agents)
+      .where(and(...independentConditions))
+      .orderBy(agents.name)
+      .limit(200);
+
+    return {
+      agencies: agencyList,
+      independentAgents: independentRows.map((row) => ({
+        ...row,
+        role: null,
+        sectionVisibility: normalizeStoredSectionVisibility(row.sectionVisibility),
+      })),
     };
   }
 

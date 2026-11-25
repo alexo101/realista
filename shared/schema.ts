@@ -20,6 +20,7 @@ import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import type { FeatureTourState } from "./feature-tour";
+import type { StoredSectionVisibility } from "./section-visibility";
 
 // Sentinel value for "all zones" selection
 export const ALL_ZONES = "Todas las zonas";
@@ -104,6 +105,11 @@ export const agencies = pgTable("agencies", {
   stripeCustomerId: text("stripe_customer_id"), // Stripe customer ID for billing
   stripeSubscriptionId: text("stripe_subscription_id"), // Current active subscription ID
   subscriptionStartDate: timestamp("subscription_start_date"), // When the current subscription started (for renewal calculation)
+  // Super Admin section visibility overrides; missing keys mean ON
+  sectionVisibility: jsonb("section_visibility")
+    .$type<StoredSectionVisibility>()
+    .notNull()
+    .default(sql`'{}'::jsonb`),
   // Soft delete support
   deletedAt: timestamp("deleted_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -159,6 +165,11 @@ export const agents = pgTable("agents", {
     .$type<FeatureTourState>()
     .notNull()
     .default(sql`'{"skippedCards":[],"completedCards":[],"dismissedAll":false}'::jsonb`),
+  // Super Admin section visibility overrides; missing keys mean ON
+  sectionVisibility: jsonb("section_visibility")
+    .$type<StoredSectionVisibility>()
+    .notNull()
+    .default(sql`'{}'::jsonb`),
   // Soft delete support
   deletedAt: timestamp("deleted_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -424,9 +435,11 @@ export const insertAgentSchema = createInsertSchema(agents).omit({
   id: true,
   createdAt: true,
   featureTourState: true,
+  sectionVisibility: true,
 });
 export const insertAgencySchema = createInsertSchema(agencies).omit({
   id: true,
+  sectionVisibility: true,
 });
 export const insertPropertySchema = createInsertSchema(properties).omit({
   uuid: true,

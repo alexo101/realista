@@ -77,6 +77,8 @@ import { PropertyPreviewCard } from "@/components/PropertyPreviewCard";
 import { TourCards } from "@/components/feature-tour/TourCards";
 import { TourSpotlight } from "@/components/feature-tour/TourSpotlight";
 import { useFeatureTour } from "@/hooks/use-feature-tour";
+import { useSectionVisibility } from "@/hooks/use-section-visibility";
+import { isSectionRouteVisible } from "@shared/section-visibility";
 import { getFeatureTourCard, type FeatureTourCard } from "@/lib/feature-tour";
 import type { FeatureTourCardId } from "@shared/feature-tour";
 
@@ -111,6 +113,8 @@ const CLIENT_PROPERTY_STATUS_OPTIONS: Array<{
 
 type DashboardSection = typeof VALID_SECTIONS[number];
 
+type ClientWithOwner = Client & { agentName?: string | null };
+
 
 export default function ManagePage() {
   const { user, setUser, isLoading } = useUser();
@@ -127,6 +131,8 @@ export default function ManagePage() {
   const urlAgentUuid = clientDetailParams?.agentUuid ?? sectionParams?.agentUuid;
   const urlSection = (clientDetailMatch ? "clientes" : sectionParams?.section) as DashboardSection | undefined;
   const viewingClientId = clientDetailMatch ? Number(clientDetailParams?.clientId) : null;
+  const sectionVisibility = useSectionVisibility();
+  const { landingSection, clientsUrl } = sectionVisibility;
 
   // Route guards
   useEffect(() => {
@@ -172,7 +178,7 @@ export default function ManagePage() {
     // Check if accessing without UUID in URL (backward compatibility)
     if (!match) {
       // Redirect to UUID-based URL with default section
-      navigate(`/gestionar/${user.agentUuid}/calendario`);
+      navigate(`/gestionar/${user.agentUuid}/${landingSection}`);
       return;
     }
 
@@ -184,20 +190,29 @@ export default function ManagePage() {
         description: t("manage.access_denied_other_agent"),
         variant: "destructive"
       });
-      navigate(`/gestionar/${user.agentUuid}/calendario`);
+      navigate(`/gestionar/${user.agentUuid}/${landingSection}`);
       return;
     }
 
     // Validate section is valid (client detail is treated as clientes)
     if (!clientDetailMatch && (!urlSection || !VALID_SECTIONS.includes(urlSection))) {
-      // Invalid section - redirect to calendar
-      navigate(`/gestionar/${user.agentUuid}/calendario`);
+      // Invalid section - redirect to the first visible section
+      navigate(`/gestionar/${user.agentUuid}/${landingSection}`);
       return;
     }
-  }, [user, match, clientDetailMatch, urlAgentUuid, urlSection, navigate, toast, isLoading]);
 
-  // Determine current section from URL or default to calendar
-  const currentSection = urlSection && VALID_SECTIONS.includes(urlSection) ? urlSection : 'calendario';
+    // Sections hidden by a Super Admin redirect to the first visible one
+    if (sectionVisibility.ready && urlSection && !sectionVisibility.isRouteVisible(urlSection)) {
+      navigate(`/gestionar/${user.agentUuid}/${landingSection}`);
+      return;
+    }
+  }, [user, match, clientDetailMatch, urlAgentUuid, urlSection, navigate, toast, isLoading, sectionVisibility.ready, sectionVisibility.visibility, landingSection]);
+
+  // Determine current section from URL or default to the first visible section
+  const requestedSection = urlSection && VALID_SECTIONS.includes(urlSection) ? urlSection : (landingSection as DashboardSection);
+  const currentSection: DashboardSection = sectionVisibility.isRouteVisible(requestedSection)
+    ? requestedSection
+    : (landingSection as DashboardSection);
 
   // Estados para la gestión de propiedades y clientes
   const [isAddingProperty, setIsAddingProperty] = useState(false);
@@ -216,7 +231,15 @@ export default function ManagePage() {
   const showFeatureTour = Boolean(
     user?.agentUuid && !user.isClient && user.agentType !== "network_admin" && user.agentType !== "super_admin",
   );
-  const featureTour = useFeatureTour({ enabled: showFeatureTour, isAdmin: Boolean(user?.isAdmin) });
+  const isTourCardVisible = useCallback(
+    (id: FeatureTourCardId) => isSectionRouteVisible(id, sectionVisibility.visibility),
+    [sectionVisibility.visibility],
+  );
+  const featureTour = useFeatureTour({
+    enabled: showFeatureTour,
+    isAdmin: Boolean(user?.isAdmin),
+    isCardVisible: isTourCardVisible,
+  });
   const [activeTour, setActiveTour] = useState<{ cardId: FeatureTourCardId; stepIndex: number } | null>(null);
   const activeTourCard: FeatureTourCard | undefined =
     activeTour && activeTour.cardId === currentSection ? getFeatureTourCard(activeTour.cardId) : undefined;
@@ -374,14 +397,26 @@ export default function ManagePage() {
   });
 
   const { data: clients, isLoading: isLoadingClients } = useQuery<Client[]>({
-    queryKey: [`/api/clients?agentId=${user?.id}`],
+    queryKey: [clientsUrl],
     enabled:
       (currentSection === 'clientes' ||
         currentSection === 'resenas' ||
         currentSection === 'propiedades' ||
         isPropertySendModalOpen) &&
-      Boolean(user?.id),
+      Boolean(user?.id) &&
+      sectionVisibility.ready,
   });
+
+  const showClientOwners = sectionVisibility.agencyWideClients;
+  const [clientOwnerFilter, setClientOwnerFilter] = useState<"all" | "mine">("all");
+  const displayedClients = useMemo<ClientWithOwner[]>(() => {
+    const list = (clients ?? []) as ClientWithOwner[];
+    return showClientOwners && clientOwnerFilter === "mine"
+      ? list.filter((client) => client.agentId === user?.id)
+      : list;
+  }, [clients, showClientOwners, clientOwnerFilter, user?.id]);
+  const clientOwnerLabel = (client: ClientWithOwner) =>
+    client.agentId === user?.id ? t("manage.clients.owner_me") : client.agentName || "-";
 
   // Fetch agency properties for sending to clients (includes all active agency properties)
   const { data: agencyProperties, isLoading: isLoadingAgencyProperties } = useQuery<Property[]>({
@@ -764,6 +799,15 @@ export default function ManagePage() {
     },
   });
 
+  // Without the property manager, opening a property goes straight to editing it
+  const openProperty = (uuid: string) => {
+    if (sectionVisibility.isVisible("propertyManager")) {
+      fetchPropertyForViewMutation.mutate(uuid);
+    } else {
+      fetchPropertyForEditMutation.mutate(uuid);
+    }
+  };
+
   const createClientMutation = useMutation({
     mutationFn: async (data: any) => {
       // apiRequest already returns parsed JSON data, not a Response object
@@ -773,7 +817,7 @@ export default function ManagePage() {
       });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [`/api/clients?agentId=${user?.id}`] });
+      queryClient.invalidateQueries({ queryKey: [clientsUrl] });
       setIsAddingClient(false);
       setEditingClient(null);
     },
@@ -788,7 +832,7 @@ export default function ManagePage() {
       });
     },
     onMutate: async (data: any) => {
-      const queryKey = `/api/clients?agentId=${user?.id}`;
+      const queryKey = clientsUrl;
       await queryClient.cancelQueries({ queryKey: [queryKey] });
       const previousClients = queryClient.getQueryData([queryKey]);
       queryClient.setQueryData([queryKey], (old: any) => {
@@ -806,7 +850,7 @@ export default function ManagePage() {
       setEditingClient(null);
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: [`/api/clients?agentId=${user?.id}`] });
+      queryClient.invalidateQueries({ queryKey: [clientsUrl] });
       queryClient.invalidateQueries({
         predicate: (query) =>
           query.queryKey[0] === "/api/clients" ||
@@ -821,7 +865,7 @@ export default function ManagePage() {
       return await apiRequest('DELETE', `/api/clients/${clientId}`);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [`/api/clients?agentId=${user?.id}`] });
+      queryClient.invalidateQueries({ queryKey: [clientsUrl] });
       toast({
         title: t("manage.clients.deleted"),
         description: t("manage.clients.deleted_desc"),
@@ -1060,59 +1104,65 @@ export default function ManagePage() {
                 </div>
               </SidebarMenuItem>
 
-              <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
-                <SidebarMenuButton
-                  isActive={currentSection === "calendario"}
-                      data-tour="sidebar-calendario"
-                  onClick={() => navigate(`/gestionar/${user?.agentUuid}/calendario`)}
-                  className="relative group"
-                  title={sidebarCollapsed ? t("nav.calendar") : ""}
-                >
-                  <Calendar className="h-4 w-4 flex-shrink-0" />
-                  {!sidebarCollapsed && <span>{t("nav.calendar")}</span>}
-                  {sidebarCollapsed && (
-                    <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
-                      {t("nav.calendar")}
-                    </div>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              {sectionVisibility.isRouteVisible("calendario") && (
+                <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
+                  <SidebarMenuButton
+                    isActive={currentSection === "calendario"}
+                        data-tour="sidebar-calendario"
+                    onClick={() => navigate(`/gestionar/${user?.agentUuid}/calendario`)}
+                    className="relative group"
+                    title={sidebarCollapsed ? t("nav.calendar") : ""}
+                  >
+                    <Calendar className="h-4 w-4 flex-shrink-0" />
+                    {!sidebarCollapsed && <span>{t("nav.calendar")}</span>}
+                    {sidebarCollapsed && (
+                      <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
+                        {t("nav.calendar")}
+                      </div>
+                    )}
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
 
-              <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
-                <SidebarMenuButton
-                  isActive={currentSection === "clientes"}
-                      data-tour="sidebar-clientes"
-                  onClick={() => navigate(`/gestionar/${user?.agentUuid}/clientes`)}
-                  className="relative group"
-                  title={sidebarCollapsed ? t("nav.clients") : ""}
-                >
-                  <UserCircle className="h-4 w-4 flex-shrink-0" />
-                  {!sidebarCollapsed && <span>{t("nav.clients")}</span>}
-                  {sidebarCollapsed && (
-                    <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
-                      {t("nav.clients")}
-                    </div>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              {sectionVisibility.isRouteVisible("clientes") && (
+                <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
+                  <SidebarMenuButton
+                    isActive={currentSection === "clientes"}
+                        data-tour="sidebar-clientes"
+                    onClick={() => navigate(`/gestionar/${user?.agentUuid}/clientes`)}
+                    className="relative group"
+                    title={sidebarCollapsed ? t("nav.clients") : ""}
+                  >
+                    <UserCircle className="h-4 w-4 flex-shrink-0" />
+                    {!sidebarCollapsed && <span>{t("nav.clients")}</span>}
+                    {sidebarCollapsed && (
+                      <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
+                        {t("nav.clients")}
+                      </div>
+                    )}
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
 
-              <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
-                <SidebarMenuButton
-                  isActive={currentSection === "mensajes"}
-                      data-tour="sidebar-mensajes"
-                  onClick={() => navigate(`/gestionar/${user?.agentUuid}/mensajes`)}
-                  className="relative group"
-                  title={sidebarCollapsed ? t("nav.messages") : ""}
-                >
-                  <MessageSquare className="h-4 w-4 flex-shrink-0" />
-                  {!sidebarCollapsed && <span>{t("nav.messages")}</span>}
-                  {sidebarCollapsed && (
-                    <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
-                      {t("nav.messages")}
-                    </div>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              {sectionVisibility.isRouteVisible("mensajes") && (
+                <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
+                  <SidebarMenuButton
+                    isActive={currentSection === "mensajes"}
+                        data-tour="sidebar-mensajes"
+                    onClick={() => navigate(`/gestionar/${user?.agentUuid}/mensajes`)}
+                    className="relative group"
+                    title={sidebarCollapsed ? t("nav.messages") : ""}
+                  >
+                    <MessageSquare className="h-4 w-4 flex-shrink-0" />
+                    {!sidebarCollapsed && <span>{t("nav.messages")}</span>}
+                    {sidebarCollapsed && (
+                      <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
+                        {t("nav.messages")}
+                      </div>
+                    )}
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
 
               <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
                 <SidebarMenuButton
@@ -1132,24 +1182,26 @@ export default function ManagePage() {
                 </SidebarMenuButton>
               </SidebarMenuItem>
 
-              <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
-                <SidebarMenuButton
-                  isActive={currentSection === "servicios"}
-                      data-tour="sidebar-servicios"
-                  onClick={() => navigate(`/gestionar/${user?.agentUuid}/servicios`)}
-                  className="relative group"
-                  title={sidebarCollapsed ? t("nav.services") : ""}
-                  data-testid="sidebar-services"
-                >
-                  <Briefcase className="h-4 w-4 flex-shrink-0" />
-                  {!sidebarCollapsed && <span>{t("nav.services")}</span>}
-                  {sidebarCollapsed && (
-                    <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
-                      {t("nav.services")}
-                    </div>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              {sectionVisibility.isRouteVisible("servicios") && (
+                <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
+                  <SidebarMenuButton
+                    isActive={currentSection === "servicios"}
+                        data-tour="sidebar-servicios"
+                    onClick={() => navigate(`/gestionar/${user?.agentUuid}/servicios`)}
+                    className="relative group"
+                    title={sidebarCollapsed ? t("nav.services") : ""}
+                    data-testid="sidebar-services"
+                  >
+                    <Briefcase className="h-4 w-4 flex-shrink-0" />
+                    {!sidebarCollapsed && <span>{t("nav.services")}</span>}
+                    {sidebarCollapsed && (
+                      <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
+                        {t("nav.services")}
+                      </div>
+                    )}
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
 
               {/* Mi perfil de agente Section */}
               <SidebarMenuItem>
@@ -1185,64 +1237,70 @@ export default function ManagePage() {
                 </SidebarMenuButton>
               </SidebarMenuItem>
 
-              <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
-                <SidebarMenuButton
-                  isActive={currentSection === "resenas"}
-                      data-tour="sidebar-resenas"
-                  onClick={() => navigate(`/gestionar/${user?.agentUuid}/resenas`)}
-                  className="relative group"
-                  title={sidebarCollapsed ? t("nav.manage_reviews") : ""}
-                >
-                  <Star className="h-4 w-4 flex-shrink-0" />
-                  {!sidebarCollapsed && <span>{t("nav.manage_reviews")}</span>}
-                  {sidebarCollapsed && (
-                    <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
-                      {t("nav.manage_reviews")}
-                    </div>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              {sectionVisibility.isRouteVisible("resenas") && (
+                <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
+                  <SidebarMenuButton
+                    isActive={currentSection === "resenas"}
+                        data-tour="sidebar-resenas"
+                    onClick={() => navigate(`/gestionar/${user?.agentUuid}/resenas`)}
+                    className="relative group"
+                    title={sidebarCollapsed ? t("nav.manage_reviews") : ""}
+                  >
+                    <Star className="h-4 w-4 flex-shrink-0" />
+                    {!sidebarCollapsed && <span>{t("nav.manage_reviews")}</span>}
+                    {sidebarCollapsed && (
+                      <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
+                        {t("nav.manage_reviews")}
+                      </div>
+                    )}
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
 
               {/* Individual agents get Control de jornada/ausencias under Mi perfil de agente */}
               {!user?.isAdmin && user?.agentType !== "network_admin" && (
                 <>
-                  <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
-                    <SidebarMenuButton
-                      isActive={currentSection === "control-jornada"}
-                      data-tour="sidebar-control-jornada"
-                      onClick={() => navigate(`/gestionar/${user?.agentUuid}/control-jornada`)}
-                      className="relative group"
-                      title={sidebarCollapsed ? t("nav.workday_control") : ""}
-                      data-testid="sidebar-link-control-jornada"
-                    >
-                      <Clock className="h-4 w-4 flex-shrink-0" />
-                      {!sidebarCollapsed && <span>{t("nav.workday_control")}</span>}
-                      {sidebarCollapsed && (
-                        <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
-                          {t("nav.workday_control")}
-                        </div>
-                      )}
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
+                  {sectionVisibility.isRouteVisible("control-jornada") && (
+                    <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
+                      <SidebarMenuButton
+                        isActive={currentSection === "control-jornada"}
+                        data-tour="sidebar-control-jornada"
+                        onClick={() => navigate(`/gestionar/${user?.agentUuid}/control-jornada`)}
+                        className="relative group"
+                        title={sidebarCollapsed ? t("nav.workday_control") : ""}
+                        data-testid="sidebar-link-control-jornada"
+                      >
+                        <Clock className="h-4 w-4 flex-shrink-0" />
+                        {!sidebarCollapsed && <span>{t("nav.workday_control")}</span>}
+                        {sidebarCollapsed && (
+                          <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
+                            {t("nav.workday_control")}
+                          </div>
+                        )}
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )}
 
-                  <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
-                    <SidebarMenuButton
-                      isActive={currentSection === "control-ausencias"}
-                      data-tour="sidebar-control-ausencias"
-                      onClick={() => navigate(`/gestionar/${user?.agentUuid}/control-ausencias`)}
-                      className="relative group"
-                      title={sidebarCollapsed ? t("nav.absence_control") : ""}
-                      data-testid="sidebar-link-control-ausencias"
-                    >
-                      <CalendarDays className="h-4 w-4 flex-shrink-0" />
-                      {!sidebarCollapsed && <span>{t("nav.absence_control")}</span>}
-                      {sidebarCollapsed && (
-                        <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
-                          {t("nav.absence_control")}
-                        </div>
-                      )}
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
+                  {sectionVisibility.isRouteVisible("control-ausencias") && (
+                    <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
+                      <SidebarMenuButton
+                        isActive={currentSection === "control-ausencias"}
+                        data-tour="sidebar-control-ausencias"
+                        onClick={() => navigate(`/gestionar/${user?.agentUuid}/control-ausencias`)}
+                        className="relative group"
+                        title={sidebarCollapsed ? t("nav.absence_control") : ""}
+                        data-testid="sidebar-link-control-ausencias"
+                      >
+                        <CalendarDays className="h-4 w-4 flex-shrink-0" />
+                        {!sidebarCollapsed && <span>{t("nav.absence_control")}</span>}
+                        {sidebarCollapsed && (
+                          <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
+                            {t("nav.absence_control")}
+                          </div>
+                        )}
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )}
                 </>
               )}
 
@@ -1301,43 +1359,47 @@ export default function ManagePage() {
                     </SidebarMenuButton>
                   </SidebarMenuItem>
 
-                  <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
-                    <SidebarMenuButton
-                      isActive={currentSection === "control-jornada"}
-                      data-tour="sidebar-control-jornada"
-                      onClick={() => navigate(`/gestionar/${user?.agentUuid}/control-jornada`)}
-                      className="relative group"
-                      title={sidebarCollapsed ? t("nav.workday_control") : ""}
-                      data-testid="sidebar-link-control-jornada-admin"
-                    >
-                      <Clock className="h-4 w-4 flex-shrink-0" />
-                      {!sidebarCollapsed && <span>{t("nav.workday_control")}</span>}
-                      {sidebarCollapsed && (
-                        <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
-                          {t("nav.workday_control")}
-                        </div>
-                      )}
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
+                  {sectionVisibility.isRouteVisible("control-jornada") && (
+                    <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
+                      <SidebarMenuButton
+                        isActive={currentSection === "control-jornada"}
+                        data-tour="sidebar-control-jornada"
+                        onClick={() => navigate(`/gestionar/${user?.agentUuid}/control-jornada`)}
+                        className="relative group"
+                        title={sidebarCollapsed ? t("nav.workday_control") : ""}
+                        data-testid="sidebar-link-control-jornada-admin"
+                      >
+                        <Clock className="h-4 w-4 flex-shrink-0" />
+                        {!sidebarCollapsed && <span>{t("nav.workday_control")}</span>}
+                        {sidebarCollapsed && (
+                          <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
+                            {t("nav.workday_control")}
+                          </div>
+                        )}
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )}
 
-                  <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
-                    <SidebarMenuButton
-                      isActive={currentSection === "control-ausencias"}
-                      data-tour="sidebar-control-ausencias"
-                      onClick={() => navigate(`/gestionar/${user?.agentUuid}/control-ausencias`)}
-                      className="relative group"
-                      title={sidebarCollapsed ? t("nav.absence_control") : ""}
-                      data-testid="sidebar-link-control-ausencias-admin"
-                    >
-                      <CalendarDays className="h-4 w-4 flex-shrink-0" />
-                      {!sidebarCollapsed && <span>{t("nav.absence_control")}</span>}
-                      {sidebarCollapsed && (
-                        <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
-                          {t("nav.absence_control")}
-                        </div>
-                      )}
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
+                  {sectionVisibility.isRouteVisible("control-ausencias") && (
+                    <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
+                      <SidebarMenuButton
+                        isActive={currentSection === "control-ausencias"}
+                        data-tour="sidebar-control-ausencias"
+                        onClick={() => navigate(`/gestionar/${user?.agentUuid}/control-ausencias`)}
+                        className="relative group"
+                        title={sidebarCollapsed ? t("nav.absence_control") : ""}
+                        data-testid="sidebar-link-control-ausencias-admin"
+                      >
+                        <CalendarDays className="h-4 w-4 flex-shrink-0" />
+                        {!sidebarCollapsed && <span>{t("nav.absence_control")}</span>}
+                        {sidebarCollapsed && (
+                          <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
+                            {t("nav.absence_control")}
+                          </div>
+                        )}
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )}
                 </>
               )}
 
@@ -2035,7 +2097,7 @@ export default function ManagePage() {
 
           {currentSection === "propiedades" && (
             <div data-tour="section-propiedades" className="space-y-4">
-              {viewingProperty ? (
+              {viewingProperty && sectionVisibility.isVisible("propertyManager") ? (
                 <PropertyManagement
                   property={viewingProperty}
                   onBack={() => {
@@ -2188,7 +2250,7 @@ export default function ManagePage() {
                       }}
                       onBackToProperty={() => {
                         setEditingProperty(null);
-                        if (propertyToReturnTo) {
+                        if (propertyToReturnTo && sectionVisibility.isVisible("propertyManager")) {
                           fetchPropertyForViewMutation.mutate(propertyToReturnTo.uuid);
                         }
                         setPropertyToReturnTo(null);
@@ -2318,11 +2380,20 @@ export default function ManagePage() {
                                       <Button
                                         variant="ghost"
                                         size="sm"
-                                        onClick={() => fetchPropertyForViewMutation.mutate(property.uuid)}
+                                        onClick={() => openProperty(property.uuid)}
                                         data-testid={`button-edit-property-${property.uuid}`}
                                       >
-                                        <LogIn className="h-4 w-4 mr-1" />
-                                        {t("manage.properties.enter")}
+                                        {sectionVisibility.isVisible("propertyManager") ? (
+                                          <>
+                                            <LogIn className="h-4 w-4 mr-1" />
+                                            {t("manage.properties.enter")}
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Pencil className="h-4 w-4 mr-1" />
+                                            {t("manage.properties.edit")}
+                                          </>
+                                        )}
                                       </Button>
                                     </div>
                                   </TableCell>
@@ -2350,7 +2421,7 @@ export default function ManagePage() {
                               isSelected && "ring-2 ring-primary border-primary",
                             )}
                             onClick={() => {
-                              fetchPropertyForViewMutation.mutate(property.uuid);
+                              openProperty(property.uuid);
                             }}
                           >
                             <div
@@ -2457,7 +2528,7 @@ export default function ManagePage() {
                                   className="w-full h-10"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    fetchPropertyForViewMutation.mutate(property.uuid);
+                                    openProperty(property.uuid);
                                   }}
                                   data-testid={`button-edit-property-mobile-${property.uuid}`}
                                 >
@@ -2876,6 +2947,29 @@ export default function ManagePage() {
                     </Button>
                   </div>
 
+                  {showClientOwners && (
+                    <div className="flex items-center border rounded-md" data-testid="client-owner-filter">
+                      <Button
+                        variant={clientOwnerFilter === 'all' ? 'default' : 'ghost'}
+                        size="sm"
+                        onClick={() => setClientOwnerFilter('all')}
+                        className="rounded-r-none"
+                        data-testid="button-clients-all-agency"
+                      >
+                        {t("manage.clients.filter_all_agency")}
+                      </Button>
+                      <Button
+                        variant={clientOwnerFilter === 'mine' ? 'default' : 'ghost'}
+                        size="sm"
+                        onClick={() => setClientOwnerFilter('mine')}
+                        className="rounded-l-none"
+                        data-testid="button-clients-mine"
+                      >
+                        {t("manage.clients.filter_mine")}
+                      </Button>
+                    </div>
+                  )}
+
                   {/* View toggle buttons */}
                   <div className="flex items-center border rounded-md" data-tour="clientes-views">
                     <Button 
@@ -2913,6 +3007,29 @@ export default function ManagePage() {
                   </Button>
                 </div>
               </div>
+
+              {showClientOwners && (
+                <div className="md:hidden flex items-center border rounded-md w-full">
+                  <Button
+                    variant={clientOwnerFilter === 'all' ? 'default' : 'ghost'}
+                    size="sm"
+                    onClick={() => setClientOwnerFilter('all')}
+                    className="rounded-r-none flex-1"
+                    data-testid="button-clients-all-agency-mobile"
+                  >
+                    {t("manage.clients.filter_all_agency")}
+                  </Button>
+                  <Button
+                    variant={clientOwnerFilter === 'mine' ? 'default' : 'ghost'}
+                    size="sm"
+                    onClick={() => setClientOwnerFilter('mine')}
+                    className="rounded-l-none flex-1"
+                    data-testid="button-clients-mine-mobile"
+                  >
+                    {t("manage.clients.filter_mine")}
+                  </Button>
+                </div>
+              )}
 
               {/* Mobile view toggle - full width */}
               <div className="md:hidden flex items-center border rounded-md w-full">
@@ -3009,7 +3126,7 @@ export default function ManagePage() {
                 <div className="text-center py-8" data-tour="clientes-list">
                   <p>{t("manage.clients.loading")}</p>
                 </div>
-              ) : !clients?.length ? (
+              ) : !displayedClients.length ? (
                 <div className="text-center py-16 bg-gray-50 rounded-lg" data-tour="clientes-list">
                   <Users className="mx-auto h-12 w-12 text-gray-400" />
                   <h3 className="mt-2 text-lg font-medium text-gray-900">{t("manage.clients.empty_title")}</h3>
@@ -3020,10 +3137,11 @@ export default function ManagePage() {
               ) : clientsView === 'kanban' ? (
                 <div data-tour="clientes-list">
                 <ClientsKanban
-                  clients={clients}
+                  clients={displayedClients}
+                  getOwnerLabel={showClientOwners ? clientOwnerLabel : undefined}
                   onViewClient={(client) => navigate(`/gestionar/${user?.agentUuid}/clientes/${client.id}`)}
                   onUpdateClientStatus={async (clientId, newStatus) => {
-                    const client = clients.find(c => c.id === clientId);
+                    const client = displayedClients.find(c => c.id === clientId);
                     if (client) {
                       await updateClientMutation.mutateAsync({
                         ...client,
@@ -3037,7 +3155,7 @@ export default function ManagePage() {
                 <div data-tour="clientes-list">
                   {/* Mobile Card View */}
                   <div className="md:hidden space-y-4">
-                    {clients.map((client) => {
+                    {displayedClients.map((client) => {
                       const statusConfig = clientStatuses.find(s => s.value === client.status);
                       const isSelected = selectedClientId === client.id;
                       return (
@@ -3064,6 +3182,11 @@ export default function ManagePage() {
                                   >
                                     {client.name} {client.surname || ''}
                                   </div>
+                                  {showClientOwners && (
+                                    <div className="text-xs text-muted-foreground" data-testid={`client-owner-mobile-${client.id}`}>
+                                      {t("manage.clients.owner")}: {clientOwnerLabel(client)}
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                               <Select
@@ -3166,12 +3289,13 @@ export default function ManagePage() {
                           <TableHead>{t("common.phone")}</TableHead>
                           <TableHead>{t("manage.client_type.label")}</TableHead>
                           <TableHead>{t("manage.client_tags.label")}</TableHead>
+                          {showClientOwners && <TableHead>{t("manage.clients.owner")}</TableHead>}
                           <TableHead>{t("common.status")}</TableHead>
                           <TableHead className="text-right">{t("common.actions")}</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {clients.map((client) => {
+                        {displayedClients.map((client) => {
                           const statusConfig = clientStatuses.find(s => s.value === client.status);
                           const isSelected = selectedClientId === client.id;
                           return (
@@ -3212,6 +3336,13 @@ export default function ManagePage() {
                                   )) : '-'}
                                 </div>
                               </TableCell>
+                              {showClientOwners && (
+                                <TableCell data-testid={`client-owner-${client.id}`}>
+                                  <Badge variant={client.agentId === user?.id ? "default" : "outline"} className="text-xs whitespace-nowrap">
+                                    {clientOwnerLabel(client)}
+                                  </Badge>
+                                </TableCell>
+                              )}
                               <TableCell>
                                 <Select
                                   value={client.status}

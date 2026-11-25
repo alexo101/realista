@@ -10,9 +10,10 @@ import { getClientStatuses } from "@/utils/clientStatuses";
 interface ClientCardProps {
   client: Client;
   onView: (client: Client) => void;
+  getOwnerLabel?: (client: Client) => string;
 }
 
-function ClientCard({ client, onView }: ClientCardProps) {
+function ClientCard({ client, onView, getOwnerLabel }: ClientCardProps) {
   const { t } = useLanguage();
   const [{ isDragging }, drag] = useDrag(() => ({
     type: 'CLIENT',
@@ -41,6 +42,11 @@ function ClientCard({ client, onView }: ClientCardProps) {
         >
           {client.name} {client.surname || ''}
         </div>
+        {getOwnerLabel && (
+          <Badge variant="outline" className="text-[10px] px-1.5 py-0" data-testid={`kanban-client-owner-${client.id}`}>
+            {getOwnerLabel(client)}
+          </Badge>
+        )}
         <div className="space-y-1">
           <div className="flex items-center gap-1 text-xs text-gray-600 truncate">
             <Mail className="h-3 w-3 flex-shrink-0" />
@@ -76,9 +82,10 @@ interface KanbanColumnProps {
   onView: (client: Client) => void;
   onDrop: (clientId: number, newStatus: string) => void;
   emptyLabel: string;
+  getOwnerLabel?: (client: Client) => string;
 }
 
-function KanbanColumn({ status, clients, onView, onDrop, emptyLabel }: KanbanColumnProps) {
+function KanbanColumn({ status, clients, onView, onDrop, emptyLabel, getOwnerLabel }: KanbanColumnProps) {
   const [{ isOver }, drop] = useDrop(() => ({
     accept: 'CLIENT',
     drop: (item: { clientId: number; currentStatus: string }) => {
@@ -116,6 +123,7 @@ function KanbanColumn({ status, clients, onView, onDrop, emptyLabel }: KanbanCol
               key={client.id}
               client={client}
               onView={onView}
+              getOwnerLabel={getOwnerLabel}
             />
           ))
         )}
@@ -128,9 +136,11 @@ interface ClientsKanbanProps {
   clients: Client[];
   onViewClient: (client: Client) => void;
   onUpdateClientStatus: (clientId: number, newStatus: string) => void;
+  /** Shows who owns each client when the list includes agency colleagues' clients. */
+  getOwnerLabel?: (client: Client) => string;
 }
 
-export function ClientsKanban({ clients, onViewClient, onUpdateClientStatus }: ClientsKanbanProps) {
+export function ClientsKanban({ clients, onViewClient, onUpdateClientStatus, getOwnerLabel }: ClientsKanbanProps) {
   const { t } = useLanguage();
   const clientStatuses = getClientStatuses(t);
 
@@ -154,6 +164,7 @@ export function ClientsKanban({ clients, onViewClient, onUpdateClientStatus }: C
               onView={onViewClient}
               onDrop={onUpdateClientStatus}
               emptyLabel={t("manage.clients.empty_kanban")}
+              getOwnerLabel={getOwnerLabel}
             />
           ))}
         </div>

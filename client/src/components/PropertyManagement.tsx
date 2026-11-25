@@ -2,6 +2,7 @@ import { useState, useMemo, Fragment } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useSectionVisibility } from "@/hooks/use-section-visibility";
 import { useUser } from "@/contexts/user-context";
 import { useLanguage } from "@/contexts/language-context";
 import {
@@ -222,23 +223,18 @@ export function PropertyManagement({ property, onBack, onEdit }: PropertyManagem
     guarantee: 0,
   });
 
-  const clientsQueryParam = user?.isAdmin && user?.agencyId
-    ? `agencyId=${user.agencyId}`
-    : user?.id
-    ? `agentId=${user.id}`
-    : null;
+  const { clientsUrl, ready: visibilityReady } = useSectionVisibility();
 
   const [communicationDialogOpen, setCommunicationDialogOpen] = useState(false);
 
   const { data: agencyClients = [] } = useQuery<Client[]>({
-    queryKey: ["/api/clients", clientsQueryParam],
+    queryKey: [clientsUrl],
     queryFn: async () => {
-      if (!clientsQueryParam) return [];
-      const res = await fetch(`/api/clients?${clientsQueryParam}`, { credentials: "include" });
+      const res = await fetch(clientsUrl, { credentials: "include" });
       if (!res.ok) return [];
       return await res.json();
     },
-    enabled: (contractDialogOpen || communicationDialogOpen) && Boolean(clientsQueryParam),
+    enabled: (contractDialogOpen || communicationDialogOpen) && Boolean(user?.id) && visibilityReady,
   });
 
   const filteredClients = useMemo(() => {

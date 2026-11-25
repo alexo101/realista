@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from "express";
+import { DEFAULT_SECTION_VISIBILITY, type SectionKey } from "@shared/section-visibility";
 
 export interface SessionUser {
   id: number;
@@ -175,6 +176,36 @@ export const isAgencyClaimOwner = async (user: SessionUser, agencyId: number): P
 
 export const isResourceOwner = (user: SessionUser, resourceUserId: number): boolean => {
   return user.id === resourceUserId;
+};
+
+/** Effective section visibility for an agent; non-agents get everything ON. */
+export const getSectionVisibilityForUser = async (user: SessionUser) => {
+  if (user.isClient || user.agentType === "super_admin") {
+    return { visibility: DEFAULT_SECTION_VISIBILITY, agencyId: null, agencyRole: null };
+  }
+  const { storage } = await import("../storage");
+  return storage.getEffectiveSectionVisibility(user.id);
+};
+
+/** Blocks agents whose Super Admin settings hide the given section. */
+export const requireSection = (key: SectionKey) => {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    if (!req.user) {
+      res.status(401).json({ message: "Autenticación requerida" });
+      return;
+    }
+    try {
+      const { visibility } = await getSectionVisibilityForUser(req.user);
+      if (!visibility[key]) {
+        res.status(403).json({ message: "Esta sección no está disponible para tu cuenta", section: key });
+        return;
+      }
+      next();
+    } catch (error) {
+      console.error("Error checking section visibility:", error);
+      res.status(500).json({ message: "Error al comprobar permisos" });
+    }
+  };
 };
 
 export const requireSuperAdmin = (

@@ -6,6 +6,7 @@ import { LanguageSelector } from "./LanguageSelector";
 import { useUser } from "@/contexts/user-context";
 import { useLanguage } from "@/contexts/language-context";
 import { useState } from "react";
+import { useSectionVisibility } from "@/hooks/use-section-visibility";
 
 export function Navbar() {
   const { user } = useUser();
@@ -13,13 +14,14 @@ export function Navbar() {
   const [location, navigate] = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [manageSidebarOpen, setManageSidebarOpen] = useState(false);
+  const { isRouteVisible, landingSection } = useSectionVisibility();
 
   const isManagePage = location.startsWith("/gestionar/");
   const isClientProfilePage = location.startsWith("/perfil-cliente");
   const isDashboardPage = isManagePage || isClientProfilePage;
   const isNeighborhoodResultsPage =
     location.startsWith("/barrio/") || location.startsWith("/neighborhood/");
-  const currentSection = location.split("/")[3] || "calendario";
+  const currentSection = location.split("/")[3] || landingSection;
 
   const handleManageNavigate = (section: string) => {
     if (user?.agentUuid) {
@@ -63,7 +65,7 @@ export function Navbar() {
               </Button>
             </Link>
           ) : user.agentUuid ? (
-            <Link href={`/gestionar/${user.agentUuid}/calendario`}>
+            <Link href={`/gestionar/${user.agentUuid}/${landingSection}`}>
               <Button variant="outline">
                 {t('nav.manage')}
               </Button>
@@ -204,7 +206,7 @@ export function Navbar() {
               {!isManagePage && (
                 <>
                   <button
-                    onClick={() => handleManageNavigate("calendario")}
+                    onClick={() => handleManageNavigate(landingSection)}
                     className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors bg-primary text-white"
                     data-testid="nav-gestionar-todo"
                   >
@@ -219,44 +221,50 @@ export function Navbar() {
                 {t('nav.crm')}
               </div>
               
-              <button
-                onClick={() => handleManageNavigate("calendario")}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors ${
-                  isManagePage && currentSection === "calendario" 
-                    ? "bg-primary text-white" 
-                    : "hover:bg-gray-100"
-                }`}
-                data-testid="nav-calendario"
-              >
-                <Calendar className="h-5 w-5" />
-                <span>{t('nav.calendar')}</span>
-              </button>
+              {isRouteVisible("calendario") && (
+                <button
+                  onClick={() => handleManageNavigate("calendario")}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors ${
+                    isManagePage && currentSection === "calendario" 
+                      ? "bg-primary text-white" 
+                      : "hover:bg-gray-100"
+                  }`}
+                  data-testid="nav-calendario"
+                >
+                  <Calendar className="h-5 w-5" />
+                  <span>{t('nav.calendar')}</span>
+                </button>
+              )}
 
-              <button
-                onClick={() => handleManageNavigate("clientes")}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors ${
-                  isManagePage && currentSection === "clientes" 
-                    ? "bg-primary text-white" 
-                    : "hover:bg-gray-100"
-                }`}
-                data-testid="nav-clientes"
-              >
-                <Users className="h-5 w-5" />
-                <span>{t('nav.clients')}</span>
-              </button>
+              {isRouteVisible("clientes") && (
+                <button
+                  onClick={() => handleManageNavigate("clientes")}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors ${
+                    isManagePage && currentSection === "clientes" 
+                      ? "bg-primary text-white" 
+                      : "hover:bg-gray-100"
+                  }`}
+                  data-testid="nav-clientes"
+                >
+                  <Users className="h-5 w-5" />
+                  <span>{t('nav.clients')}</span>
+                </button>
+              )}
 
-              <button
-                onClick={() => handleManageNavigate("mensajes")}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors ${
-                  isManagePage && currentSection === "mensajes" 
-                    ? "bg-primary text-white" 
-                    : "hover:bg-gray-100"
-                }`}
-                data-testid="nav-mensajes"
-              >
-                <MessageSquare className="h-5 w-5" />
-                <span>{t('nav.messages')}</span>
-              </button>
+              {isRouteVisible("mensajes") && (
+                <button
+                  onClick={() => handleManageNavigate("mensajes")}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors ${
+                    isManagePage && currentSection === "mensajes" 
+                      ? "bg-primary text-white" 
+                      : "hover:bg-gray-100"
+                  }`}
+                  data-testid="nav-mensajes"
+                >
+                  <MessageSquare className="h-5 w-5" />
+                  <span>{t('nav.messages')}</span>
+                </button>
+              )}
 
               <div className="border-t my-3" />
 
@@ -301,18 +309,20 @@ export function Navbar() {
                 <span>{t('nav.manage_properties')}</span>
               </button>
 
-              <button
-                onClick={() => handleManageNavigate("resenas")}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors ${
-                  isManagePage && currentSection === "resenas" 
-                    ? "bg-primary text-white" 
-                    : "hover:bg-gray-100"
-                }`}
-                data-testid="nav-resenas"
-              >
-                <Star className="h-5 w-5" />
-                <span>{t('nav.manage_reviews')}</span>
-              </button>
+              {isRouteVisible("resenas") && (
+                <button
+                  onClick={() => handleManageNavigate("resenas")}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors ${
+                    isManagePage && currentSection === "resenas" 
+                      ? "bg-primary text-white" 
+                      : "hover:bg-gray-100"
+                  }`}
+                  data-testid="nav-resenas"
+                >
+                  <Star className="h-5 w-5" />
+                  <span>{t('nav.manage_reviews')}</span>
+                </button>
+              )}
 
               {user?.isAdmin && (
                 <button

@@ -16,7 +16,16 @@ const FEATURE_TOUR_URL = "/api/agent/feature-tour";
  * Loads the agent's feature tour preferences and exposes the actions that
  * change them. Changes are applied optimistically and rolled back on error.
  */
-export function useFeatureTour({ enabled, isAdmin }: { enabled: boolean; isAdmin: boolean }) {
+export function useFeatureTour({
+  enabled,
+  isAdmin,
+  isCardVisible,
+}: {
+  enabled: boolean;
+  isAdmin: boolean;
+  /** Hides cards for dashboard sections the agent cannot open. */
+  isCardVisible?: (id: FeatureTourCardId) => boolean;
+}) {
   const queryClient = useQueryClient();
 
   const query = useQuery<FeatureTourState>({
@@ -50,8 +59,10 @@ export function useFeatureTour({ enabled, isAdmin }: { enabled: boolean; isAdmin
   const visibleCards = useMemo<FeatureTourCard[]>(() => {
     if (state.dismissedAll) return [];
     const hidden = new Set<FeatureTourCardId>([...state.skippedCards, ...state.completedCards]);
-    return getFeatureTourCardsForUser(isAdmin).filter((card) => !hidden.has(card.id));
-  }, [state, isAdmin]);
+    return getFeatureTourCardsForUser(isAdmin).filter(
+      (card) => !hidden.has(card.id) && (isCardVisible ? isCardVisible(card.id) : true),
+    );
+  }, [state, isAdmin, isCardVisible]);
 
   return {
     /** True once the saved preferences have loaded. Hides the widget until then. */

@@ -18,7 +18,17 @@ import {
 import { z } from "zod";
 import { sql } from "drizzle-orm";
 import { registerClaimRoutes } from "./claimRoutes";
-import { requireAuth, requireRole, authorize, isAgencyAdmin, isResourceOwner, requireSuperAdmin } from "./middleware/auth";
+import {
+  requireAuth,
+  requireRole,
+  authorize,
+  isAgencyAdmin,
+  isResourceOwner,
+  requireSuperAdmin,
+  requireSection,
+  getSectionVisibilityForUser,
+} from "./middleware/auth";
+import { sectionVisibilityPatchSchema, type StoredSectionVisibility } from "@shared/section-visibility";
 
 function getPublicBaseUrl(req?: Request): string {
   if (process.env.PUBLIC_BASE_URL) {
@@ -456,15 +466,42 @@ async function userCanManageClient(
     return { allowed: true, client };
   }
 
-  // Agency admins can manage clients owned by agents in their agency
-  if (user.isAdmin && user.agencyId && client.agentId) {
-    const ownerRole = await storage.getAgentRole(client.agentId);
-    if (ownerRole.agencyId === user.agencyId) {
-      return { allowed: true, client };
+  // Agency admins, and colleagues when client sharing is on, can manage
+  // clients owned by agents in the same agency
+  if (client.agentId) {
+    const scope = await getClientScope(user);
+    if (scope.agencyWide && scope.agencyId) {
+      const ownerRole = await storage.getAgentRole(client.agentId);
+      if (ownerRole.agencyId === scope.agencyId) {
+        return { allowed: true, client };
+      }
     }
   }
 
   return { allowed: false, client };
+}
+
+/** Whether an agent sees all of their agency's clients or only their own. */
+async function getClientScope(
+  user: NonNullable<Express.Request["user"]>,
+): Promise<{ agencyId: number | null; agencyWide: boolean }> {
+  if (user.isClient) return { agencyId: null, agencyWide: false };
+  const { visibility, agencyId, agencyRole } = await getSectionVisibilityForUser(user);
+  if (!agencyId) return { agencyId: null, agencyWide: false };
+  return { agencyId, agencyWide: agencyRole === "admin" || visibility.clientSharing };
+}
+
+/** Clients the agent may work with, honoring agency client sharing. */
+async function getAccessibleClients(user: NonNullable<Express.Request["user"]>) {
+  const scope = await getClientScope(user);
+  return scope.agencyWide && scope.agencyId
+    ? storage.getClientsByAgency(scope.agencyId)
+    : storage.getClientsByAgent(user.id);
+}
+
+async function findAccessibleClient(user: NonNullable<Express.Request["user"]>, clientId: number) {
+  const access = await userCanManageClient(user, clientId);
+  return access.allowed ? access.client : undefined;
 }
 
 // Server-side image compression utility
@@ -1881,6 +1918,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.get("/api/auth/section-visibility", requireAuth, async (req, res) => {
+    try {
+      const result = await getSectionVisibilityForUser(req.user!);
+      res.json(result);
+    } catch (error) {
+      console.error("Error getting section visibility:", error);
+      res.status(500).json({ message: "Error al obtener la visibilidad de secciones" });
+    }
+  });
+
   app.get("/api/auth/csrf-token", requireAuth, async (req, res) => {
     try {
       const csrfToken = ensureCsrfToken(req);
@@ -2443,8 +2490,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         agencyName = agency?.agencyName || null;
       }
       
-      // Get clients (verify they belong to this agent)
-      const allClients = await storage.getClientsByAgent(userId);
+      // Get clients (verify the agent may access them)
+      const allClients = await getAccessibleClients(req.user!);
       const validClients = allClients.filter(c => clientIds.includes(c.id));
       
       if (validClients.length === 0) {
@@ -2517,8 +2564,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/clients/:clientId/property-statuses", requireAuth, async (req, res) => {
     try {
       const clientId = parseInt(req.params.clientId, 10);
-      const agentId = (req.user as any).id;
-      const client = (await storage.getClientsByAgent(agentId)).find((item) => item.id === clientId);
+      const client = await findAccessibleClient(req.user!, clientId);
       if (!client) {
         return res.status(404).json({ message: "Cliente no encontrado" });
       }
@@ -2546,8 +2592,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch("/api/clients/:clientId/property-statuses/:propertyUuid", requireAuth, async (req, res) => {
     try {
       const clientId = parseInt(req.params.clientId, 10);
-      const agentId = (req.user as any).id;
-      const client = (await storage.getClientsByAgent(agentId)).find((item) => item.id === clientId);
+      const client = await findAccessibleClient(req.user!, clientId);
       if (!client) {
         return res.status(404).json({ message: "Cliente no encontrado" });
       }
@@ -2580,8 +2625,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/clients/:clientId/linked-properties", requireAuth, async (req, res) => {
     try {
       const clientId = parseInt(req.params.clientId, 10);
-      const agentId = (req.user as any).id;
-      const client = (await storage.getClientsByAgent(agentId)).find((item) => item.id === clientId);
+      const client = await findAccessibleClient(req.user!, clientId);
       if (!client) {
         return res.status(404).json({ message: "Cliente no encontrado" });
       }
@@ -2597,8 +2641,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch("/api/clients/:clientId/linked-properties/:propertyUuid", requireAuth, async (req, res) => {
     try {
       const clientId = parseInt(req.params.clientId, 10);
-      const agentId = (req.user as any).id;
-      const client = (await storage.getClientsByAgent(agentId)).find((item) => item.id === clientId);
+      const client = await findAccessibleClient(req.user!, clientId);
       if (!client) {
         return res.status(404).json({ message: "Cliente no encontrado" });
       }
@@ -2619,8 +2662,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.delete("/api/clients/:clientId/linked-properties/:propertyUuid", requireAuth, async (req, res) => {
     try {
       const clientId = parseInt(req.params.clientId, 10);
-      const agentId = (req.user as any).id;
-      const client = (await storage.getClientsByAgent(agentId)).find((item) => item.id === clientId);
+      const client = await findAccessibleClient(req.user!, clientId);
       if (!client) {
         return res.status(404).json({ message: "Cliente no encontrado" });
       }
@@ -2647,7 +2689,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Propiedad no encontrada" });
       }
 
-      const agentClients = await storage.getClientsByAgent(agentId);
+      const agentClients = await getAccessibleClients(req.user!);
       const clientIds = agentClients.map((client) => client.id);
       if (clientIds.length === 0) {
         return res.json([]);
@@ -2676,18 +2718,42 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/clients", async (req, res) => {
+  app.get("/api/clients", requireAuth, async (req, res) => {
     try {
+      const user = req.user!;
+      if (user.isClient) {
+        return res.status(403).json({ message: "No tienes permisos para acceder a este recurso" });
+      }
       const agentId = req.query.agentId ? parseInt(req.query.agentId as string) : null;
       const agencyId = req.query.agencyId ? parseInt(req.query.agencyId as string) : null;
+      const wantsAgency = req.query.scope === "agency" || agencyId != null;
 
-      if (agencyId) {
-        const clients = await storage.getClientsByAgency(agencyId);
+      if (user.agentType === "super_admin") {
+        if (agencyId) return res.json(await storage.getClientsByAgency(agencyId));
+        if (agentId) return res.json(await storage.getClientsByAgent(agentId));
+        return res.status(400).json({ message: "agentId or agencyId is required" });
+      }
+
+      const scope = await getClientScope(user);
+      const agencyAllowed = scope.agencyWide && scope.agencyId != null && (agencyId == null || agencyId === scope.agencyId);
+
+      if (wantsAgency) {
+        const clients = agencyAllowed
+          ? await storage.getClientsByAgency(scope.agencyId!)
+          : await storage.getClientsByAgent(user.id);
         return res.json(clients);
       }
       if (agentId) {
-        const clients = await storage.getClientsByAgent(agentId);
-        return res.json(clients);
+        if (agentId === user.id) {
+          return res.json(await storage.getClientsByAgent(agentId));
+        }
+        if (agencyAllowed) {
+          const ownerRole = await storage.getAgentRole(agentId).catch(() => null);
+          if (ownerRole?.agencyId === scope.agencyId) {
+            return res.json(await storage.getClientsByAgent(agentId));
+          }
+        }
+        return res.status(403).json({ message: "No tienes permisos para ver estos clientes" });
       }
       return res.status(400).json({ message: "agentId or agencyId is required" });
     } catch (error) {
@@ -3234,8 +3300,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       allowSelf: (user, req) => user.isClient && user.id === parseInt(req.params.clientId),
       custom: async (user, req) => {
         const clientId = parseInt(req.params.clientId);
-        const existingClient = await storage.getClient(clientId);
-        return !user.isClient && existingClient !== undefined && existingClient.agentId === user.id;
+        return (await userCanManageClient(user, clientId)).allowed;
       }
     }),
     async (req, res) => {
@@ -4902,7 +4967,7 @@ Gracias!
   });
 
   // Ruta para obtener las reseñas que un usuario debe gestionar (tanto como agente como sus agencias)
-  app.get("/api/reviews/manage", async (req, res) => {
+  app.get("/api/reviews/manage", requireAuth, requireSection("reviews"), async (req, res) => {
     try {
       const userId = parseInt(req.query.userId as string);
 
@@ -4994,7 +5059,7 @@ Gracias!
   });
 
   // Ruta para responder a una reseña
-  app.post("/api/reviews/:id/respond", async (req, res) => {
+  app.post("/api/reviews/:id/respond", requireAuth, requireSection("reviews"), async (req, res) => {
     try {
       const reviewId = parseInt(req.params.id);
       const { response } = req.body;
@@ -5014,7 +5079,7 @@ Gracias!
   });
 
   // Ruta para destacar/quitar destaque de una reseña
-  app.post("/api/reviews/:id/pin", async (req, res) => {
+  app.post("/api/reviews/:id/pin", requireAuth, requireSection("reviews"), async (req, res) => {
     try {
       const reviewId = parseInt(req.params.id);
       const { pinned } = req.body;
@@ -6878,6 +6943,56 @@ Gracias!
     },
   );
 
+  app.get("/api/super-admin/section-visibility", requireAuth, requireSuperAdmin, async (req, res) => {
+    try {
+      const overview = await storage.getSectionVisibilityOverview(req.query.query as string | undefined);
+      res.json(overview);
+    } catch (error) {
+      console.error("Error fetching section visibility overview:", error);
+      res.status(500).json({ message: "Error al obtener la visibilidad de secciones" });
+    }
+  });
+
+  for (const targetType of ["agency", "agent"] as const) {
+    const path = targetType === "agency"
+      ? "/api/super-admin/agencies/:id/section-visibility"
+      : "/api/super-admin/agents/:id/section-visibility";
+    app.patch(path, requireAuth, requireSuperAdmin, requireCsrfForStateChange, async (req, res) => {
+      try {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id)) {
+          return res.status(400).json({ message: "ID inválido" });
+        }
+        const parsed = sectionVisibilityPatchSchema.safeParse(req.body);
+        if (!parsed.success) {
+          return res.status(400).json({ message: "Datos de visibilidad inválidos" });
+        }
+        const patch = parsed.data as StoredSectionVisibility;
+        const updated = targetType === "agency"
+          ? await storage.updateAgencySectionVisibility(id, patch)
+          : await storage.updateAgentSectionVisibility(id, patch);
+        if (!updated) {
+          return res.status(404).json({ message: targetType === "agency" ? "Agencia no encontrada" : "Agente no encontrado" });
+        }
+
+        await storage.createAdminAuditLog({
+          actorId: req.user!.id,
+          actorEmail: req.user!.email,
+          action: "section_visibility_update",
+          targetType,
+          targetId: String(id),
+          afterState: { changes: patch, sectionVisibility: updated },
+          metadata: { source: "super_admin" },
+        });
+
+        res.json({ id, sectionVisibility: updated });
+      } catch (error) {
+        console.error("Error updating section visibility:", error);
+        res.status(500).json({ message: "Error al actualizar la visibilidad de secciones" });
+      }
+    });
+  }
+
   app.get("/api/super-admin/listings", requireAuth, requireSuperAdmin, async (req, res) => {
     try {
       const result = await storage.getSuperAdminListings({
@@ -7366,6 +7481,20 @@ Gracias!
 
   // ===== Property Management Routes =====
 
+  // Documents stay ungated: the client detail page also uses them.
+  app.use(
+    [
+      "/api/properties/:uuid/management-status",
+      "/api/properties/:uuid/contracts",
+      "/api/properties/:uuid/payments",
+      "/api/properties/:uuid/incidents",
+      "/api/properties/:uuid/communications",
+      "/api/properties/:uuid/history",
+    ],
+    requireAuth,
+    requireSection("propertyManager"),
+  );
+
   // 1. Property Management Status
   app.patch("/api/properties/:uuid/management-status", requireAuth, requireAgentUser, async (req, res) => {
     try {
@@ -7838,6 +7967,9 @@ Gracias!
     const d = String(date.getDate()).padStart(2, "0");
     return `${y}-${m}-${d}`;
   };
+
+  app.use("/api/work-sessions", requireAuth, requireSection("workdayControl"));
+  app.use(["/api/absence-approvers", "/api/absence-requests"], requireAuth, requireSection("absenceControl"));
 
   app.get("/api/work-sessions/today", requireAuth, async (req, res) => {
     try {
