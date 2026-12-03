@@ -89,9 +89,6 @@ async function importData() {
         languagesSpoken: Array.isArray(transformed.languages_spoken) ? transformed.languages_spoken : (transformed.languages_spoken ? [transformed.languages_spoken] : null),
         agencyId: transformed.agency_id,
         isAdmin: transformed.is_admin || false,
-        subscriptionPlan: transformed.subscription_plan,
-        subscriptionType: transformed.subscription_type,
-        isYearlyBilling: transformed.is_yearly_billing || false,
       }).onConflictDoNothing();
     }
     console.log(`✓ Imported ${agentsData.length} agents`);

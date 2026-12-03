@@ -79,7 +79,6 @@ export const FEATURE_TOUR_CARDS: FeatureTourCard[] = [
     "agencia-social",
   ], true),
   card("equipo", ["equipo-invite", "equipo-list"], true),
-  card("facturacion", ["facturacion-plan", "facturacion-change", "facturacion-invoices"]),
 ];
 
 export function getFeatureTourCardsForUser(isAdmin: boolean): FeatureTourCard[] {

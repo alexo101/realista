@@ -16,7 +16,6 @@ export const FEATURE_TOUR_CARD_IDS = [
   "control-ausencias",
   "perfil-agencia",
   "equipo",
-  "facturacion",
 ] as const;
 
 export type FeatureTourCardId = (typeof FEATURE_TOUR_CARD_IDS)[number];
@@ -58,8 +57,20 @@ export type FeatureTourAction = z.infer<typeof featureTourActionSchema>;
 
 /** Converts whatever is stored in the database into a valid state. */
 export function normalizeFeatureTourState(raw: unknown): FeatureTourState {
-  const parsed = featureTourStateSchema.safeParse(raw);
-  return parsed.success ? parsed.data : DEFAULT_FEATURE_TOUR_STATE;
+  const parsed = z.object({
+    skippedCards: z.array(z.string()).optional(),
+    completedCards: z.array(z.string()).optional(),
+    dismissedAll: z.boolean().optional(),
+  }).safeParse(raw);
+  if (!parsed.success) return DEFAULT_FEATURE_TOUR_STATE;
+
+  const isCardId = (value: string): value is FeatureTourCardId =>
+    (FEATURE_TOUR_CARD_IDS as readonly string[]).includes(value);
+  return {
+    skippedCards: (parsed.data.skippedCards ?? []).filter(isCardId),
+    completedCards: (parsed.data.completedCards ?? []).filter(isCardId),
+    dismissedAll: parsed.data.dismissedAll ?? false,
+  };
 }
 
 function appendUnique<T>(list: T[], value: T): T[] {

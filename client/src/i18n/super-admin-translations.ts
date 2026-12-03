@@ -30,7 +30,7 @@ const es: TranslationMap = {
   "superAdmin.stats.listings": "Listados",
   "superAdmin.stats.pending": "Pendientes",
   "superAdmin.stats.flagged": "Reportados",
-  "superAdmin.agencies.title": "Agencias y suscripciones",
+  "superAdmin.agencies.title": "Agencias",
   "superAdmin.agencies.searchPlaceholder": "Buscar agencia por nombre o ciudad",
   "superAdmin.table.agency": "Agencia",
   "superAdmin.table.city": "Ciudad",

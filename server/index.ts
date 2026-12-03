@@ -13,18 +13,6 @@ import { isHotPathDebugEnabled } from "./debugLog";
 
 const app = express();
 
-// Retire legacy payment URLs explicitly so old webhooks or clients never receive
-// the SPA HTML document or accidentally recreate subscription state.
-app.all(/^\/api\/stripe(?:\/.*)?$/, (_req, res) => {
-  res.status(410).json({ code: "PAYMENTS_REMOVED", message: "Los pagos y las suscripciones ya no están disponibles." });
-});
-app.all(
-  /^\/api\/(?:agencies\/\d+\/upgrade-plan|super-admin\/agencies\/\d+\/subscription|networks\/\d+\/agencies\/\d+\/plan)$/,
-  (_req, res) => {
-    res.status(410).json({ code: "PAYMENTS_REMOVED", message: "Los cambios de planes ya no están disponibles." });
-  },
-);
-
 // Now apply JSON middleware for all other routes
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: false, limit: '50mb' }));
@@ -122,6 +110,17 @@ app.use("/api", (_req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   next();
 });
+
+// Retire legacy payment URLs explicitly so old clients and webhooks get JSON.
+app.all(/^\/api\/stripe(?:\/.*)?$/, (_req, res) => {
+  res.status(410).json({ code: "PAYMENTS_REMOVED", message: "Los pagos y las suscripciones ya no están disponibles." });
+});
+app.all(
+  /^\/api\/(?:agencies\/\d+\/upgrade-plan|super-admin\/agencies\/\d+\/subscription|networks\/\d+\/agencies\/\d+\/plan)$/,
+  (_req, res) => {
+    res.status(410).json({ code: "PAYMENTS_REMOVED", message: "Los cambios de planes ya no están disponibles." });
+  },
+);
 
 app.use((req, res, next) => {
   const start = Date.now();

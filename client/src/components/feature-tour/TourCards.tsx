@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  CreditCard,
   KeyRound,
   MessageSquare,
   Plug,
@@ -34,7 +33,6 @@ const CARD_ICONS: Record<FeatureTourCardId, LucideIcon> = {
   "control-ausencias": CalendarDays,
   "perfil-agencia": Building,
   equipo: KeyRound,
-  facturacion: CreditCard,
 };
 
 interface TourCardsProps {

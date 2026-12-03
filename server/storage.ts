@@ -695,7 +695,7 @@ export class DatabaseStorage implements IStorage {
     options?: { allowPrivileged?: boolean },
   ): Promise<User> {
     try {
-      // Whitelist profile fields only — never accept privilege/billing columns from callers
+      // Whitelist profile fields only; never accept role/access fields from callers.
       const profileAllowlist = [
         "name",
         "surname",
@@ -1697,6 +1697,7 @@ export class DatabaseStorage implements IStorage {
           agencyActiveSince: agencyData.agencyActiveSince || null,
           agencyPhone: agencyData.agencyPhone || null,
           city: agencyData.city || 'Barcelona',
+          networkId: agencyData.networkId ?? null,
         })
         .returning();
 
@@ -1737,8 +1738,7 @@ export class DatabaseStorage implements IStorage {
       if (agencyData.agencyInfluenceNeighborhoods !== undefined) updates.agencyInfluenceNeighborhoods = agencyData.agencyInfluenceNeighborhoods;
       if (agencyData.agencyActiveSince !== undefined) updates.agencyActiveSince = agencyData.agencyActiveSince;
 
-      // Subscription / billing fields are intentionally NOT accepted here.
-      // Use updateAgencyPlan (or Stripe webhooks) for plan changes.
+      // Role and access-control fields are intentionally excluded from profile updates.
 
       console.log('Final update object:', updates);
 

@@ -139,16 +139,6 @@ const es: TranslationMap = {
   "tour.equipo.step3.title": "Accesos",
   "tour.equipo.step3.body": "Consulta el estado de cada miembro y activa, desactiva o elimina su acceso.",
 
-  "tour.card.facturacion.title": "Facturación",
-  "tour.card.facturacion.desc": "Tu suscripción, tus planes y tus pagos.",
-  "tour.facturacion.step1.title": "Tu suscripción",
-  "tour.facturacion.step1.body": "En el menú lateral ves tu plan, los límites y el estado de la suscripción.",
-  "tour.facturacion.step2.title": "Plan actual",
-  "tour.facturacion.step2.body": "Aquí ves el plan contratado, el periodo y los límites de agentes y propiedades.",
-  "tour.facturacion.step3.title": "Cambiar de plan",
-  "tour.facturacion.step3.body": "Elige otro plan o pasa de mensual a anual y confirma el cambio.",
-  "tour.facturacion.step4.title": "Facturas",
-  "tour.facturacion.step4.body": "Consulta el historial de facturas y abre cada una cuando la necesites.",
 };
 
 const en: TranslationMap = {
@@ -290,16 +280,6 @@ const en: TranslationMap = {
   "tour.equipo.step3.title": "Access",
   "tour.equipo.step3.body": "Check each member's status, then activate, deactivate or remove their access.",
 
-  "tour.card.facturacion.title": "Billing",
-  "tour.card.facturacion.desc": "Your subscription, plans and payments.",
-  "tour.facturacion.step1.title": "Your subscription",
-  "tour.facturacion.step1.body": "The sidebar shows your plan, limits and subscription status.",
-  "tour.facturacion.step2.title": "Current plan",
-  "tour.facturacion.step2.body": "See the plan you are on, the billing period and the limits for agents and properties.",
-  "tour.facturacion.step3.title": "Change plan",
-  "tour.facturacion.step3.body": "Pick another plan or switch from monthly to yearly, then confirm the change.",
-  "tour.facturacion.step4.title": "Invoices",
-  "tour.facturacion.step4.body": "Review your invoice history and open any invoice you need.",
 };
 
 const fr: TranslationMap = {
@@ -441,16 +421,6 @@ const fr: TranslationMap = {
   "tour.equipo.step3.title": "Accès",
   "tour.equipo.step3.body": "Consultez l'état de chaque membre, puis activez, désactivez ou retirez son accès.",
 
-  "tour.card.facturacion.title": "Facturation",
-  "tour.card.facturacion.desc": "Votre abonnement, vos formules et vos paiements.",
-  "tour.facturacion.step1.title": "Votre abonnement",
-  "tour.facturacion.step1.body": "Le menu latéral affiche votre formule, vos limites et l'état de l'abonnement.",
-  "tour.facturacion.step2.title": "Formule actuelle",
-  "tour.facturacion.step2.body": "Vous voyez la formule souscrite, la période et les limites d'agents et de biens.",
-  "tour.facturacion.step3.title": "Changer de formule",
-  "tour.facturacion.step3.body": "Choisissez une autre formule ou passez du mensuel à l'annuel, puis confirmez.",
-  "tour.facturacion.step4.title": "Factures",
-  "tour.facturacion.step4.body": "Consultez l'historique des factures et ouvrez celle dont vous avez besoin.",
 };
 
 const it: TranslationMap = {
@@ -592,16 +562,6 @@ const it: TranslationMap = {
   "tour.equipo.step3.title": "Accessi",
   "tour.equipo.step3.body": "Controlla lo stato di ogni membro e attiva, disattiva o rimuovi l'accesso.",
 
-  "tour.card.facturacion.title": "Fatturazione",
-  "tour.card.facturacion.desc": "Il tuo abbonamento, i piani e i pagamenti.",
-  "tour.facturacion.step1.title": "Il tuo abbonamento",
-  "tour.facturacion.step1.body": "Nel menu laterale vedi il piano, i limiti e lo stato dell'abbonamento.",
-  "tour.facturacion.step2.title": "Piano attuale",
-  "tour.facturacion.step2.body": "Qui vedi il piano attivo, il periodo e i limiti di agenti e immobili.",
-  "tour.facturacion.step3.title": "Cambiare piano",
-  "tour.facturacion.step3.body": "Scegli un altro piano o passa dal mensile all'annuale, poi conferma.",
-  "tour.facturacion.step4.title": "Fatture",
-  "tour.facturacion.step4.body": "Consulta lo storico delle fatture e apri quella che ti serve.",
 };
 
 export const tourTranslations = { es, en, fr, it };

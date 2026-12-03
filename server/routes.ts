@@ -80,7 +80,7 @@ function isMissingClientPhone(phone?: string | null): boolean {
   return !normalized || normalized === "000000000";
 }
 
-// Agent self-profile update — privilege/billing fields intentionally excluded
+// Agent self-profile update — role and access fields are intentionally excluded
 const updateAgentProfileSchema = insertAgentSchema.pick({
   name: true,
   surname: true,
@@ -605,8 +605,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   const SUPER_ADMIN_PERMISSION_MATRIX = {
     super_admin: ["users", "roles", "listings", "moderation", "search", "audit"],
-    network_admin: ["network_overview", "agencies", "billing"],
-    agency_admin: ["team", "agency_profile", "billing", "properties", "clients"],
+    network_admin: ["network_overview", "agencies"],
+    agency_admin: ["team", "agency_profile", "properties", "clients"],
     agent: ["profile", "properties", "clients", "messages"],
     client: ["profile", "favorites", "saved_searches"],
   } as const;
@@ -4784,121 +4784,6 @@ Gracias!
     }
   });
 
-  // Upgrade agency subscription plan via Stripe checkout
-  // SECURITY: Plan upgrade only happens via Stripe webhook after successful payment
-  app.patch("/api/agencies/:id/upgrade-plan", 
-    requireAuth,
-    authorize({
-      custom: async (user, req) => {
-        const agencyId = parseInt(req.params.id);
-        const agency = await storage.getAgency(agencyId);
-        return agency !== undefined && isAgencyAdmin(user, agencyId);
-      }
-    }),
-    async (req, res) => {
-    try {
-      const agencyId = parseInt(req.params.id);
-      const sessionUser = req.user as any;
-
-      // Validate request body with Zod
-      const upgradeSchema = z.object({
-        plan: z.enum(['pequeña', 'mediana', 'lider']),
-        isYearlyBilling: z.boolean().default(false)
-      });
-
-      const parseResult = upgradeSchema.safeParse(req.body);
-      if (!parseResult.success) {
-        return res.status(400).json({ 
-          message: "Datos inválidos", 
-          errors: parseResult.error.flatten().fieldErrors 
-        });
-      }
-
-      const { plan, isYearlyBilling } = parseResult.data;
-
-      // Get the agency
-      const agency = await storage.getAgency(agencyId);
-      if (!agency) {
-        return res.status(404).json({ message: "Agencia no encontrada" });
-      }
-
-      // Prevent upgrading to same plan
-      if (agency.subscriptionPlan === plan) {
-        return res.status(400).json({ message: "Ya tienes este plan activo" });
-      }
-
-      const { stripeService } = await import("./stripeService");
-
-      const baseUrl = getPublicBaseUrl(req);
-
-      // If agency already has an active Stripe subscription, redirect to Customer Portal
-      if (agency.stripeSubscriptionId && agency.stripeCustomerId) {
-        console.log(`Agency ${agencyId} has existing subscription, redirecting to Customer Portal`);
-        
-        const portalSession = await stripeService.createCustomerPortalSession(
-          agency.stripeCustomerId,
-          `${baseUrl}/gestionar/${sessionUser.uuid}/facturacion`
-        );
-        
-        return res.json({ 
-          checkoutUrl: portalSession.url,
-          type: 'portal',
-          message: 'Redirigiendo al portal de facturación para cambiar de plan'
-        });
-      }
-
-      const priceId = await stripeService.getPriceIdForPlan(plan, 'agency', isYearlyBilling);
-      if (!priceId) {
-        return res.status(400).json({ message: `No se encontró precio para el plan: ${plan}` });
-      }
-
-      // Create or get Stripe customer for the agency
-      let customerId = agency.stripeCustomerId;
-      
-      if (!customerId) {
-        // Get admin agent to use their email
-        const adminAgent = await storage.getUser(agency.adminAgentId);
-        if (!adminAgent) {
-          return res.status(404).json({ message: "No se encontró el administrador de la agencia" });
-        }
-        
-        const customer = await stripeService.createCustomer(
-          adminAgent.email,
-          agency.agencyName,
-          'agency',
-          agencyId
-        );
-        customerId = customer.id;
-        
-        // Save customer ID to agency
-        await stripeService.updateCustomerId('agency', agencyId, customerId);
-      }
-
-      // Create Stripe checkout session (baseUrl already defined above)
-      const session = await stripeService.createCheckoutSession(
-        customerId,
-        priceId,
-        `${baseUrl}/gestionar/${sessionUser.uuid}/facturacion?payment=success&plan=${plan}`,
-        `${baseUrl}/gestionar/${sessionUser.uuid}/facturacion?payment=cancelled`,
-        'agency',
-        agencyId,
-        plan,
-        isYearlyBilling ? 'yearly' : 'monthly'
-      );
-
-      console.log(`Stripe checkout session created for agency upgrade: ${agencyId} to ${plan}, priceId: ${priceId}`);
-      
-      res.json({ 
-        checkoutUrl: session.url,
-        type: 'checkout',
-        message: 'Redirigiendo a Stripe para completar el pago'
-      });
-    } catch (error) {
-      console.error('Error upgrading agency plan:', error);
-      res.status(500).json({ message: "Error al mejorar el plan" });
-    }
-  });
-
   // API para gestionar agentes en agencias
   app.get("/api/agency-agents/:agencyId", async (req, res) => {
     try {
@@ -6413,45 +6298,6 @@ Gracias!
     }
   });
 
-  app.patch(
-    "/api/super-admin/agencies/:id/subscription",
-    requireAuth,
-    requireSuperAdmin,
-    requireCsrfForStateChange,
-    async (req, res) => {
-      try {
-        const id = Number(req.params.id);
-        const plan = String(req.body?.plan || "").trim().toLowerCase();
-        if (!Number.isFinite(id)) {
-          return res.status(400).json({ message: "ID inválido" });
-        }
-        if (!["basica", "pequeña", "mediana", "lider"].includes(plan)) {
-          return res.status(400).json({ message: "Plan inválido" });
-        }
-
-        const updated = await storage.updateSuperAdminAgencyPlan({
-          agencyId: id,
-          plan: plan as "basica" | "pequeña" | "mediana" | "lider",
-        });
-
-        await storage.createAdminAuditLog({
-          actorId: req.user!.id,
-          actorEmail: req.user!.email,
-          action: "agency_plan_update",
-          targetType: "agency",
-          targetId: String(id),
-          afterState: { plan },
-          metadata: { source: "super_admin" },
-        });
-
-        res.json(updated);
-      } catch (error) {
-        console.error("Error updating agency plan for super admin:", error);
-        res.status(500).json({ message: "Error al actualizar plan de agencia" });
-      }
-    },
-  );
-
   app.get("/api/super-admin/section-visibility", requireAuth, requireSuperAdmin, async (req, res) => {
     try {
       const type = req.query.type;
@@ -6632,9 +6478,7 @@ Gracias!
         return res.status(404).json({ error: "Red no encontrada" });
       }
       
-      // Remove sensitive data
-      const { stripeCustomerId, stripeSubscriptionId, ...publicNetwork } = network;
-      res.json(publicNetwork);
+      res.json(network);
     } catch (error) {
       console.error("Error getting network:", error);
       res.status(500).json({ error: "Error al obtener la red" });
@@ -6783,43 +6627,6 @@ Gracias!
     } catch (error) {
       console.error("Error detaching agency from network:", error);
       res.status(500).json({ error: "Error al desvincular la agencia" });
-    }
-  });
-
-  // Update agency plan (network admin only)
-  app.patch("/api/networks/:id/agencies/:agencyId/plan", requireAuth, async (req, res) => {
-    try {
-      professionalRegistrationDisabled(res);
-      return;
-
-      const networkId = parseInt(req.params.id);
-      const agencyId = parseInt(req.params.agencyId);
-      const { plan } = req.body;
-      const user = req.user;
-      
-      // Validate plan
-      const validPlans = ['basica', 'pequeña', 'mediana', 'lider'];
-      if (!plan || !validPlans.includes(plan.toLowerCase())) {
-        return res.status(400).json({ error: "Plan inválido" });
-      }
-      
-      // Verify user is network admin with access to this network
-      if (!user || user.agentType !== 'network_admin' || user.networkId !== networkId) {
-        return res.status(403).json({ error: "Acceso denegado" });
-      }
-      
-      // Verify agency belongs to this network
-      const agency = await storage.getAgencyById(agencyId);
-      if (!agency || agency.networkId !== networkId) {
-        return res.status(404).json({ error: "Agencia no encontrada en esta red" });
-      }
-      
-      // Update agency plan
-      const updatedAgency = await storage.updateAgencyPlan(agencyId, plan);
-      res.json(updatedAgency);
-    } catch (error) {
-      console.error("Error updating agency plan:", error);
-      res.status(500).json({ error: "Error al actualizar el plan de la agencia" });
     }
   });
 

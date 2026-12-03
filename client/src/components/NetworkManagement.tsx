@@ -290,7 +290,7 @@ export function NetworkManagement({ networkId }: Props) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Crear agencia para la red</DialogTitle>
-            <DialogDescription>La nueva agencia se creará sin un plan de pago.</DialogDescription>
+            <DialogDescription>La nueva agencia será gratuita y tendrá acceso completo a la plataforma.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-2">

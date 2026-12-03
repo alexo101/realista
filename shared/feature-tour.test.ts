@@ -114,4 +114,19 @@ describe("feature tour state", () => {
     assert.deepEqual(normalizeFeatureTourState({}), DEFAULT_FEATURE_TOUR_STATE);
     assert.deepEqual(normalizeFeatureTourState(null), DEFAULT_FEATURE_TOUR_STATE);
   });
+
+  it("preserves progress while discarding a retired billing-tour card", () => {
+    assert.deepEqual(
+      normalizeFeatureTourState({
+        skippedCards: ["facturacion", "clientes"],
+        completedCards: ["propiedades"],
+        dismissedAll: false,
+      }),
+      {
+        skippedCards: ["clientes"],
+        completedCards: ["propiedades"],
+        dismissedAll: false,
+      },
+    );
+  });
 });

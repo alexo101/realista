@@ -29,17 +29,16 @@ Preferred communication style: Simple, everyday language.
 - **Cédula de Habitabilidad Bulk Edit**: Allows agents and agency admins to bulk update the `has_cedula_habitabilidad` flag for properties.
 - **Email Service**: Nodemailer (Ethereal for development).
 - **AI Integration**: Replit AI Integrations with gpt-5.6-luna for automated property description generation.
-- **Payment Processing**: Stripe integration for subscription billing, managing products, prices, subscriptions, and customer portals. Includes webhook handling and secure upgrade flows.
 
 ### Feature Specifications
-- **User Management**: Role-based authentication, dedicated registration, and profile management for agents and agencies.
+- **User Management**: Role-based authentication, free professional profile claiming, free account activation, and profile management for agents and agencies.
 - **Property Management**: Full CRUD operations with a multi-step creation workflow, draft support, advanced filtering, and integration with local geographical data. Uses UUIDs for primary keys.
 - **Search & Discovery**: Real-time autocomplete search, neighborhood-based, and hierarchical location search.
 - **5-Level Hierarchical Breadcrumb Navigation**: Supports navigation from Province to Neighborhood, with URL formats optimized for Spanish SEO.
 - **Client Relationship Management (CRM)**: Client profiles with status tracking, appointment scheduling, messaging, lead tracking, and contact history.
 - **Review & Rating System**: Multi-criteria agent reviews and property verification workflow.
-- **RealistaPro Subscription System**: Three-tier model with seat limits, enforced by database rules.
-- **Network/Franchise System**: Hierarchical organization for real estate networks (e.g., Remax), supporting network admin roles, dedicated dashboards, centralized billing, and per-agency plan assignment.
+- **Free Professional Platform**: Agents and agencies claim existing profiles and register for free, without paid tiers or usage limits.
+- **Network/Franchise System**: Hierarchical organization for real estate networks (e.g., Remax), supporting network admin roles, dedicated dashboards, and agency management without billing.
 
 ### System Design Choices
 - **Full Type Safety**: Achieved with TypeScript across the stack.
@@ -60,6 +59,5 @@ Preferred communication style: Simple, everyday language.
 - **Email**: Nodemailer, Ethereal.
 - **Development Tools**: TypeScript, Vite, ESLint, Drizzle Kit.
 - **AI**: gpt-5.6-luna (via Replit AI Integrations).
-- **Payments**: Stripe.
 - **Mapping/Geocoding**: Google Maps Platform.
 - **Image Processing**: `browser-image-compression` (client-side), Sharp (server-side).

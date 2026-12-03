@@ -61,7 +61,6 @@ export default function RegisterPage() {
   const [successData, setSuccessData] = useState<{ agencyName?: string; redirectPath?: string } | null>(null);
   const submittingRef = useRef(false);
 
-  // Plan configurations for display
   // Configuración del formulario
   const form = useForm<FormData>({
     resolver: zodResolver(formSchema),

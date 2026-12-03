@@ -5,12 +5,9 @@ export type ProvisioningInput = {
   email: string;
   name: string;
   surname: string;
-  plan: string;
-  isYearlyBilling: boolean;
   agencyName?: string;
   city?: string;
   networkName?: string;
-  billingMode?: "network" | "agency";
 };
 
 export async function provisionProfessional(input: ProvisioningInput) {
@@ -22,15 +19,5 @@ export async function provisionProfessional(input: ProvisioningInput) {
     throw error;
   }
 
-  const normalized: ProvisioningInput = {
-    ...input,
-    email,
-    plan: input.kind === "agency"
-      ? input.plan
-      : input.kind === "network"
-        ? "red_agencias"
-        : input.plan === "lider" ? "lider" : "basico",
-  };
-
-  return storage.provisionProfessional(normalized);
+  return storage.provisionProfessional({ ...input, email });
 }

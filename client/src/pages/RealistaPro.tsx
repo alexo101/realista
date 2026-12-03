@@ -23,17 +23,17 @@ export default function RealistaPro() {
             {t("claim.subtitle")}
           </p>
           <p className="mt-4 font-medium text-primary">
-            La plataforma es gratuita para agentes y agencias, sin planes ni pagos.
+            {t("claim.free_notice")}
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <a href="#reclamar-perfil">
               <Button>
-                Reclamar mi perfil
+                {t("claim.cta")}
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </a>
             <Link href="/iniciar-sesion">
-              <Button variant="outline">Ya tengo una cuenta</Button>
+              <Button variant="outline">{t("claim.login_cta")}</Button>
             </Link>
           </div>
         </div>
@@ -42,12 +42,12 @@ export default function RealistaPro() {
       <section className="container mx-auto px-4 pt-12">
         <div className="mx-auto grid max-w-4xl gap-4 md:grid-cols-3">
           {[
-            "Busca tu perfil de agente o agencia.",
-            "Verifica la propiedad desde el email asociado al perfil.",
-            "Crea tu contraseña y accede gratis a tu panel.",
+            t("claim.step1"),
+            t("claim.step2"),
+            t("claim.step3"),
           ].map((step, index) => (
             <div key={step} className="rounded-xl border bg-white p-5 shadow-sm">
-              <p className="mb-2 text-sm font-semibold text-primary">PASO {index + 1}</p>
+              <p className="mb-2 text-sm font-semibold text-primary">{t("claim.step_prefix")} {index + 1}</p>
               <p className="text-sm text-muted-foreground">{step}</p>
             </div>
           ))}
