@@ -35,7 +35,6 @@ import {
   reviews,
   conversationMessages,
   pinnedConversations,
-  subscriptionEvents,
   passwordResetTokens,
   type User,
   type UserWithReviews,
@@ -51,7 +50,6 @@ import {
   type Review,
   type ConversationMessage,
   type PinnedConversation,
-  type SubscriptionEvent,
   type InsertAgent,
   type InsertAgency,
   type InsertNetwork,
@@ -64,7 +62,6 @@ import {
   type InsertReview,
   type InsertConversationMessage,
   type InsertPinnedConversation,
-  type InsertSubscriptionEvent,
   type PasswordResetToken,
   type InsertPasswordResetToken,
   clientFavoriteAgents,
@@ -179,12 +176,9 @@ export interface IStorage {
     email: string;
     name: string;
     surname: string;
-    plan: string;
-    isYearlyBilling: boolean;
     agencyName?: string;
     city?: string;
     networkName?: string;
-    billingMode?: "network" | "agency";
   }): Promise<{ agent: User; agency?: Agency; network?: Network }>;
   updateUser(
     id: number,
@@ -361,12 +355,8 @@ export interface IStorage {
   incrementPropertyFraudCount(propertyUuid: string): Promise<Property | undefined>;
   getPropertyById(propertyUuid: string): Promise<Property | undefined>;
 
-  // Subscription Operations
-  checkAgencySeatsAvailable(agencyId: number): Promise<{ available: boolean; current: number; limit: number }>;
-  pauseAgentSubscription(agentId: number, reason: string, triggeredBy: number): Promise<void>;
-  resumeAgentSubscription(agentId: number, reason: string, triggeredBy: number): Promise<void>;
+  // Agency membership and administration
   transferAgencyAdmin(agencyId: number, currentAdminId: number, newAdminId: number, triggeredBy: number): Promise<void>;
-  recordSubscriptionEvent(eventData: InsertSubscriptionEvent): Promise<SubscriptionEvent>;
   getAgentRole(agentId: number): Promise<{ agencyId: number | null; role: string | null; agentType: string }>;
   getAgentFeatureTour(agentId: number): Promise<FeatureTourState>;
   updateAgentFeatureTour(
@@ -377,7 +367,6 @@ export interface IStorage {
   updateAgencySectionVisibility(agencyId: number, patch: StoredSectionVisibility): Promise<StoredSectionVisibility | undefined>;
   updateAgentSectionVisibility(agentId: number, patch: StoredSectionVisibility): Promise<StoredSectionVisibility | undefined>;
   getSectionVisibilityOverview(query?: string, type?: "agencies" | "independentAgents"): Promise<SectionVisibilityOverview>;
-  getAgencySubscription(agencyId: number): Promise<{ subscriptionPlan: string | null; isYearlyBilling: boolean | null; seatsLimit: number | null }>;
   addAgentToAgencyAtomic(agencyId: number, agentId: number, role: 'admin' | 'member', triggeredBy: number): Promise<AgencyAgent>;
 
   // Saved Searches
@@ -408,7 +397,6 @@ export interface IStorage {
   getAgentsByNetwork(networkId: number): Promise<User[]>;
   attachAgencyToNetwork(agencyId: number, networkId: number): Promise<Agency>;
   detachAgencyFromNetwork(agencyId: number): Promise<Agency>;
-  updateAgencyPlan(agencyId: number, plan: string): Promise<Agency>;
   getNetworkStats(networkId: number): Promise<{ agencies: number; agents: number; properties: number; totalClients: number }>;
   getAgencyAgentCount(agencyId: number): Promise<number>;
   getAgencyPropertyCount(agencyId: number): Promise<number>;
@@ -506,10 +494,6 @@ export interface IStorage {
     items: Array<Agency & { adminEmail: string | null; agentCount: number; activeProperties: number }>;
     total: number;
   }>;
-  updateSuperAdminAgencyPlan(params: {
-    agencyId: number;
-    plan: "basica" | "pequeña" | "mediana" | "lider";
-  }): Promise<Agency>;
   createAdminAuditLog(logData: InsertAdminAuditLog): Promise<AdminAuditLog>;
 
   // Work sessions (Control de jornada)
@@ -564,7 +548,7 @@ export interface IStorage {
   }): Promise<{
     users: Array<{ id: number; name: string | null; email: string; role: string; status: string; kind: "agent" | "client" }>;
     listings: Array<{ uuid: string; title: string; moderationStatus: string; city: string | null; agencyName: string | null; agentName: string | null }>;
-    agencies: Array<{ id: number; agencyName: string; city: string | null; subscriptionPlan: string | null }>;
+    agencies: Array<{ id: number; agencyName: string; city: string | null }>;
   }>;
 }
 
@@ -617,25 +601,15 @@ export class DatabaseStorage implements IStorage {
     email: string;
     name: string;
     surname: string;
-    plan: string;
-    isYearlyBilling: boolean;
     agencyName?: string;
     city?: string;
     networkName?: string;
-    billingMode?: "network" | "agency";
   }): Promise<{ agent: User; agency?: Agency; network?: Network }> {
     const { ALL_ZONES } = await import("../shared/schema.js");
 
     return db.transaction(async (tx) => {
       if (input.kind === "agency") {
-        const planLimits: Record<string, { seatsLimit: number; activePropertiesLimit: number }> = {
-          basica: { seatsLimit: 1, activePropertiesLimit: 2 },
-          pequeña: { seatsLimit: 2, activePropertiesLimit: 10 },
-          mediana: { seatsLimit: 6, activePropertiesLimit: 30 },
-          lider: { seatsLimit: 9999, activePropertiesLimit: 9999 },
-        };
-        const limits = planLimits[input.plan];
-        if (!limits || !input.agencyName || !input.city) throw new Error("Invalid agency provisioning data");
+        if (!input.agencyName || !input.city) throw new Error("Invalid agency provisioning data");
 
         const [agency] = await tx.insert(agencies).values({
           agencyName: input.agencyName.trim(),
@@ -643,10 +617,6 @@ export class DatabaseStorage implements IStorage {
           city: input.city,
           agencyInfluenceNeighborhoods: [ALL_ZONES],
           agencySupportedLanguages: [],
-          subscriptionPlan: input.plan,
-          isYearlyBilling: input.isYearlyBilling,
-          seatsLimit: limits.seatsLimit,
-          activePropertiesLimit: limits.activePropertiesLimit,
         }).returning();
 
         const [agent] = await tx.insert(agents).values({
@@ -684,9 +654,6 @@ export class DatabaseStorage implements IStorage {
         const [network] = await tx.insert(networks).values({
           name: input.networkName.trim(),
           slug: `${baseSlug}-${Date.now()}`,
-          billingMode: input.billingMode || "network",
-          subscriptionPlan: input.plan,
-          isYearlyBilling: input.isYearlyBilling,
         }).returning();
         const [agent] = await tx.insert(agents).values({
           email: input.email.toLowerCase(),
@@ -705,15 +672,12 @@ export class DatabaseStorage implements IStorage {
         return { network, agent: updatedAgent };
       }
 
-      const plan = input.plan === "lider" ? "lider" : "basico";
       const [agent] = await tx.insert(agents).values({
         email: input.email.toLowerCase(),
         password: null,
         name: input.name.trim(),
         surname: input.surname.trim(),
         agentType: "independent",
-        subscriptionPlan: plan,
-        isYearlyBilling: input.isYearlyBilling,
         isActive: true,
       }).returning();
       const agentSlug = generateAgentSlug(input.name.trim(), input.surname.trim(), agent.id);
@@ -751,14 +715,6 @@ export class DatabaseStorage implements IStorage {
         "agentType",
         "isActive",
         "networkId",
-        "subscriptionPlan",
-        "isYearlyBilling",
-        "pausedSubscriptionPlan",
-        "pausedIsYearlyBilling",
-        "pausedAt",
-        "stripeCustomerId",
-        "stripeSubscriptionId",
-        "subscriptionStartDate",
         "invitationStatus",
         "invitationToken",
         "invitationExpiresAt",
@@ -1644,10 +1600,6 @@ export class DatabaseStorage implements IStorage {
           agencySupportedLanguages: agencies.agencySupportedLanguages,
           agencyWebsite: agencies.agencyWebsite,
           agencySocialMedia: agencies.agencySocialMedia,
-          subscriptionPlan: agencies.subscriptionPlan,
-          isYearlyBilling: agencies.isYearlyBilling,
-          seatsLimit: agencies.seatsLimit,
-          activePropertiesLimit: agencies.activePropertiesLimit,
           deletedAt: agencies.deletedAt,
           createdAt: agencies.createdAt,
         })
@@ -1689,10 +1641,6 @@ export class DatabaseStorage implements IStorage {
           agencySupportedLanguages: agencies.agencySupportedLanguages,
           agencyWebsite: agencies.agencyWebsite,
           agencySocialMedia: agencies.agencySocialMedia,
-          subscriptionPlan: agencies.subscriptionPlan,
-          isYearlyBilling: agencies.isYearlyBilling,
-          seatsLimit: agencies.seatsLimit,
-          activePropertiesLimit: agencies.activePropertiesLimit,
           deletedAt: agencies.deletedAt,
           createdAt: agencies.createdAt,
           adminAgentId: agencyAgents.agentId,
@@ -1749,9 +1697,6 @@ export class DatabaseStorage implements IStorage {
           agencyActiveSince: agencyData.agencyActiveSince || null,
           agencyPhone: agencyData.agencyPhone || null,
           city: agencyData.city || 'Barcelona',
-          subscriptionPlan: agencyData.subscriptionPlan || null,
-          isYearlyBilling: agencyData.isYearlyBilling || false,
-          seatsLimit: agencyData.seatsLimit || null,
         })
         .returning();
 
@@ -1948,12 +1893,7 @@ export class DatabaseStorage implements IStorage {
           .delete(clientFavoriteAgencies)
           .where(eq(clientFavoriteAgencies.agencyId, id));
 
-        // 5. Delete subscription events
-        await tx
-          .delete(subscriptionEvents)
-          .where(eq(subscriptionEvents.agencyId, id));
-
-        // 6. Delete all agency_agents relationships
+        // 5. Delete all agency_agents relationships
         await tx
           .delete(agencyAgents)
           .where(eq(agencyAgents.agencyId, id));
@@ -2006,11 +1946,6 @@ export class DatabaseStorage implements IStorage {
           yearsOfExperience: agents.yearsOfExperience,
           languagesSpoken: agents.languagesSpoken,
           agentType: agents.agentType,
-          subscriptionPlan: agents.subscriptionPlan,
-          isYearlyBilling: agents.isYearlyBilling,
-          pausedSubscriptionPlan: agents.pausedSubscriptionPlan,
-          pausedIsYearlyBilling: agents.pausedIsYearlyBilling,
-          pausedAt: agents.pausedAt,
           isActive: agents.isActive,
           deletedAt: agents.deletedAt,
           createdAt: agents.createdAt,
@@ -2183,7 +2118,6 @@ export class DatabaseStorage implements IStorage {
       await tx.delete(workSessions).where(eq(workSessions.agentId, targetAgentId));
       await tx.delete(agencyAgents).where(eq(agencyAgents.agentId, targetAgentId));
       await tx.delete(agentInvitations).where(eq(agentInvitations.invitedBy, targetAgentId));
-      await tx.delete(subscriptionEvents).where(eq(subscriptionEvents.triggeredBy, targetAgentId));
       await tx.delete(reviews).where(and(eq(reviews.targetType, "agent"), eq(reviews.targetId, targetAgentId)));
 
       // Final hard delete
@@ -4053,81 +3987,7 @@ export class DatabaseStorage implements IStorage {
     return property;
   }
 
-  // Subscription Operations
-  async checkAgencySeatsAvailable(agencyId: number): Promise<{ available: boolean; current: number; limit: number }> {
-    const [agency] = await db
-      .select({ seatsLimit: agencies.seatsLimit })
-      .from(agencies)
-      .where(eq(agencies.id, agencyId));
-    
-    if (!agency || !agency.seatsLimit) {
-      return { available: false, current: 0, limit: 0 };
-    }
-
-    const [result] = await db
-      .select({ count: count() })
-      .from(agencyAgents)
-      .where(
-        and(
-          eq(agencyAgents.agencyId, agencyId),
-          isNull(agencyAgents.leftAt)
-        )
-      );
-
-    const currentSeats = result.count;
-    return {
-      available: currentSeats < agency.seatsLimit,
-      current: currentSeats,
-      limit: agency.seatsLimit
-    };
-  }
-
-  async pauseAgentSubscription(agentId: number, reason: string, triggeredBy: number): Promise<void> {
-    const [agent] = await db.select().from(agents).where(eq(agents.id, agentId));
-    if (!agent) throw new Error('Agent not found');
-
-    await db.update(agents).set({
-      pausedSubscriptionPlan: agent.subscriptionPlan,
-      pausedIsYearlyBilling: agent.isYearlyBilling,
-      pausedAt: new Date(),
-      subscriptionPlan: null,
-      isYearlyBilling: null
-    }).where(eq(agents.id, agentId));
-
-    await this.recordSubscriptionEvent({
-      entityType: 'agent',
-      entityId: agentId,
-      eventType: 'paused',
-      previousState: { subscriptionPlan: agent.subscriptionPlan, isYearlyBilling: agent.isYearlyBilling },
-      newState: { subscriptionPlan: null, isYearlyBilling: null },
-      triggeredBy,
-      reason
-    });
-  }
-
-  async resumeAgentSubscription(agentId: number, reason: string, triggeredBy: number): Promise<void> {
-    const [agent] = await db.select().from(agents).where(eq(agents.id, agentId));
-    if (!agent) throw new Error('Agent not found');
-
-    await db.update(agents).set({
-      subscriptionPlan: agent.pausedSubscriptionPlan,
-      isYearlyBilling: agent.pausedIsYearlyBilling,
-      pausedSubscriptionPlan: null,
-      pausedIsYearlyBilling: null,
-      pausedAt: null
-    }).where(eq(agents.id, agentId));
-
-    await this.recordSubscriptionEvent({
-      entityType: 'agent',
-      entityId: agentId,
-      eventType: 'resumed',
-      previousState: { subscriptionPlan: null, isYearlyBilling: null },
-      newState: { subscriptionPlan: agent.pausedSubscriptionPlan, isYearlyBilling: agent.pausedIsYearlyBilling },
-      triggeredBy,
-      reason
-    });
-  }
-
+  // Agency membership and administration
   async transferAgencyAdmin(agencyId: number, currentAdminId: number, newAdminId: number, triggeredBy: number): Promise<void> {
     // Update current admin to member
     await db.update(agencyAgents).set({ role: 'member' })
@@ -4149,21 +4009,15 @@ export class DatabaseStorage implements IStorage {
         )
       );
 
-    await this.recordSubscriptionEvent({
-      entityType: 'agency',
-      entityId: agencyId,
-      eventType: 'admin_transferred',
-      previousState: { adminId: currentAdminId },
-      newState: { adminId: newAdminId },
-      triggeredBy,
-      reason: 'Admin role transferred',
-      metadata: { from: currentAdminId, to: newAdminId }
+    await this.createAdminAuditLog({
+      actorId: triggeredBy,
+      action: "agency_admin_transferred",
+      targetType: "agency",
+      targetId: String(agencyId),
+      beforeState: { adminId: currentAdminId },
+      afterState: { adminId: newAdminId },
+      metadata: { from: currentAdminId, to: newAdminId },
     });
-  }
-
-  async recordSubscriptionEvent(eventData: InsertSubscriptionEvent): Promise<SubscriptionEvent> {
-    const [event] = await db.insert(subscriptionEvents).values(eventData).returning();
-    return event;
   }
 
   async getAgentFeatureTour(agentId: number): Promise<FeatureTourState> {
@@ -4382,30 +4236,14 @@ export class DatabaseStorage implements IStorage {
     };
   }
 
-  async getAgencySubscription(agencyId: number): Promise<{ subscriptionPlan: string | null; isYearlyBilling: boolean | null; seatsLimit: number | null }> {
-    const [agency] = await db
-      .select({
-        subscriptionPlan: agencies.subscriptionPlan,
-        isYearlyBilling: agencies.isYearlyBilling,
-        seatsLimit: agencies.seatsLimit
-      })
-      .from(agencies)
-      .where(eq(agencies.id, agencyId));
-
-    if (!agency) throw new Error('Agency not found');
-    return agency;
-  }
-
   async addAgentToAgencyAtomic(agencyId: number, agentId: number, role: 'admin' | 'member', triggeredBy: number): Promise<AgencyAgent> {
     // Use transaction with row locking to prevent race conditions
     const result = await db.transaction(async (tx) => {
-      // Lock the agency row for update to prevent concurrent seat checks
+      // Lock the agency row so concurrent membership writes stay consistent.
       const [agency] = await tx
         .select({
           id: agencies.id,
           uuid: agencies.uuid,
-          seatsLimit: agencies.seatsLimit,
-          subscriptionPlan: agencies.subscriptionPlan
         })
         .from(agencies)
         .where(eq(agencies.id, agencyId))
@@ -4421,24 +4259,6 @@ export class DatabaseStorage implements IStorage {
         throw new Error('Agent not found');
       }
 
-      // Only check seat limits if seatsLimit is set (NULL means unlimited seats)
-      if (agency.seatsLimit !== null) {
-        // Count current active members (no lock needed - agency row is already locked)
-        const [seatCount] = await tx
-          .select({ count: count() })
-          .from(agencyAgents)
-          .where(
-            and(
-              eq(agencyAgents.agencyId, agencyId),
-              isNull(agencyAgents.leftAt)
-            )
-          );
-
-        if (seatCount.count >= agency.seatsLimit) {
-          throw new Error(`Agency seat limit reached (${agency.seatsLimit} seats)`);
-        }
-      }
-
       // Add agent to agency with both integer IDs and UUIDs
       const [agencyAgent] = await tx
         .insert(agencyAgents)
@@ -4451,27 +4271,13 @@ export class DatabaseStorage implements IStorage {
         })
         .returning();
 
-      // If agent was independent, pause their subscription
-      if (agent.subscriptionPlan) {
-        await tx.update(agents).set({
-          pausedSubscriptionPlan: agent.subscriptionPlan,
-          pausedIsYearlyBilling: agent.isYearlyBilling,
-          pausedAt: new Date(),
-          subscriptionPlan: null,
-          isYearlyBilling: null
-        }).where(eq(agents.id, agentId));
-      }
-
-      // Record subscription event
-      await tx.insert(subscriptionEvents).values({
-        entityType: 'agent',
-        entityId: agentId,
-        eventType: 'joined_agency',
-        previousState: { agencyId: null, role: null },
-        newState: { agencyId, role },
-        triggeredBy,
-        reason: `Agent joined agency as ${role}`,
-        metadata: { agencyId, agencyName: agency.subscriptionPlan }
+      await tx.insert(adminAuditLogs).values({
+        actorId: triggeredBy,
+        action: "agent_joined_agency",
+        targetType: "agent",
+        targetId: String(agentId),
+        afterState: { agencyId, role },
+        metadata: { agencyId },
       });
 
       return agencyAgent;
@@ -4772,37 +4578,6 @@ export class DatabaseStorage implements IStorage {
     const [updated] = await db
       .update(agencies)
       .set({ networkId: null })
-      .where(eq(agencies.id, agencyId))
-      .returning();
-    
-    if (!updated) {
-      throw new Error('Agency not found');
-    }
-    
-    return updated;
-  }
-
-  async updateAgencyPlan(agencyId: number, plan: string): Promise<Agency> {
-    // Define plan limits
-    const planLimits: Record<string, { seatsLimit: number; activePropertiesLimit: number }> = {
-      'basica': { seatsLimit: 1, activePropertiesLimit: 2 },
-      'pequeña': { seatsLimit: 2, activePropertiesLimit: 10 },
-      'mediana': { seatsLimit: 6, activePropertiesLimit: 30 },
-      'lider': { seatsLimit: 9999, activePropertiesLimit: 9999 }
-    };
-    
-    const limits = planLimits[plan.toLowerCase()];
-    if (!limits) {
-      throw new Error('Invalid plan');
-    }
-    
-    const [updated] = await db
-      .update(agencies)
-      .set({
-        subscriptionPlan: plan.toLowerCase(),
-        seatsLimit: limits.seatsLimit,
-        activePropertiesLimit: limits.activePropertiesLimit
-      })
       .where(eq(agencies.id, agencyId))
       .returning();
     
@@ -5449,13 +5224,6 @@ export class DatabaseStorage implements IStorage {
     };
   }
 
-  async updateSuperAdminAgencyPlan(params: {
-    agencyId: number;
-    plan: "basica" | "pequeña" | "mediana" | "lider";
-  }): Promise<Agency> {
-    return this.updateAgencyPlan(params.agencyId, params.plan);
-  }
-
   async createAdminAuditLog(logData: InsertAdminAuditLog): Promise<AdminAuditLog> {
     const [log] = await db.insert(adminAuditLogs).values(logData).returning();
     return log;
@@ -5810,7 +5578,7 @@ export class DatabaseStorage implements IStorage {
   }): Promise<{
     users: Array<{ id: number; name: string | null; email: string; role: string; status: string; kind: "agent" | "client" }>;
     listings: Array<{ uuid: string; title: string; moderationStatus: string; city: string | null; agencyName: string | null; agentName: string | null }>;
-    agencies: Array<{ id: number; agencyName: string; city: string | null; subscriptionPlan: string | null }>;
+    agencies: Array<{ id: number; agencyName: string; city: string | null }>;
   }> {
     const scope = params.entity;
     const includeUsers = !scope || scope === "users";
@@ -5843,7 +5611,6 @@ export class DatabaseStorage implements IStorage {
               id: agencies.id,
               agencyName: agencies.agencyName,
               city: agencies.city,
-              subscriptionPlan: agencies.subscriptionPlan,
             })
             .from(agencies)
             .where(

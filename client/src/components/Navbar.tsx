@@ -1,6 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
-import { Home, Menu, X, Sparkles, Calendar, Users, MessageSquare, UserCircle, Building, Building2, Star, CreditCard, Briefcase } from "lucide-react";
+import { Home, Menu, X, Sparkles, Calendar, Users, MessageSquare, UserCircle, Building, Building2, Star, Briefcase } from "lucide-react";
 import { UserMenu } from "./UserMenu";
 import { LanguageSelector } from "./LanguageSelector";
 import { useUser } from "@/contexts/user-context";
@@ -339,18 +339,6 @@ export function Navbar() {
                 </button>
               )}
 
-              <button
-                onClick={() => handleManageNavigate("facturacion")}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors ${
-                  isManagePage && currentSection === "facturacion" 
-                    ? "bg-primary text-white" 
-                    : "hover:bg-gray-100"
-                }`}
-                data-testid="nav-facturacion"
-              >
-                <CreditCard className="h-5 w-5" />
-                <span>{t('nav.subscription_billing')}</span>
-              </button>
             </div>
           </div>
         </>

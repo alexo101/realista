@@ -34,9 +34,6 @@ const formSchema = z.object({
   name: z.string().optional(),
   surname: z.string().optional(),
   password: z.string().min(8, "La contraseña debe tener al menos 8 caracteres"),
-  subscriptionPlan: z.string().optional(),
-  subscriptionType: z.string().optional(),
-  isYearlyBilling: z.boolean().default(false),
 }).refine(
   (data) => {
     // If profileType is "agency", name and surname are required with minimum length
@@ -60,7 +57,6 @@ export default function RegisterPage() {
   const [location, navigate] = useLocation();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [selectedPlan, setSelectedPlan] = useState<string | null>(null);
   const [registrationSuccess, setRegistrationSuccess] = useState(false);
   const [successData, setSuccessData] = useState<{ agencyName?: string; redirectPath?: string } | null>(null);
   const submittingRef = useRef(false);
@@ -75,29 +71,8 @@ export default function RegisterPage() {
       name: "",
       surname: "",
       password: "",
-      subscriptionPlan: "",
-      subscriptionType: "",
-      isYearlyBilling: false,
     },
   });
-
-  const getPlanDetails = (planId: string, subscriptionType: string) => {
-    if (subscriptionType === 'agency') {
-      const agencyPlans: Record<string, { name: string, monthlyPrice: number, yearlyPrice: number, color: string }> = {
-        "basica": { name: "Básica", monthlyPrice: 0, yearlyPrice: 0, color: "bg-gray-50 border-gray-200" },
-        "pequeña": { name: "Pequeña", monthlyPrice: 29, yearlyPrice: 290, color: "bg-blue-50 border-blue-200" },
-        "mediana": { name: "Mediana", monthlyPrice: 79, yearlyPrice: 790, color: "bg-purple-50 border-purple-200" },
-        "lider": { name: "Líder", monthlyPrice: 249, yearlyPrice: 2490, color: "bg-amber-50 border-amber-200" },
-      };
-      return agencyPlans[planId];
-    } else {
-      const agentPlans: Record<string, { name: string, monthlyPrice: number, yearlyPrice: number, color: string }> = {
-        "basico": { name: "Básico", monthlyPrice: 0, yearlyPrice: 0, color: "bg-gray-50 border-gray-200" },
-        "lider": { name: "Líder", monthlyPrice: 20, yearlyPrice: 200, color: "bg-blue-50 border-blue-200" }
-      };
-      return agentPlans[planId];
-    }
-  };
 
   // Track if this is an invitation flow
   const [isInvitation, setIsInvitation] = useState(false);
@@ -251,9 +226,6 @@ export default function RegisterPage() {
         surname: data.surname || null,
         isAgent: true, // Todos los usuarios son agentes en la base de datos
         isAdmin: isAdmin, // Para agencias y redes de agencias
-        subscriptionPlan: data.subscriptionPlan || null,
-        subscriptionType: data.subscriptionType || null,
-        isYearlyBilling: data.isYearlyBilling || false,
       };
 
       console.log("Enviando datos de registro:", payload);
@@ -371,43 +343,6 @@ export default function RegisterPage() {
             </div>
           )}
           
-          {/* Plan Selection Display */}
-          {selectedPlan && (() => {
-            const planInfo = getPlanDetails(selectedPlan, form.getValues('subscriptionType') || 'agent');
-            return planInfo ? (
-              <Card className={`mb-6 border-2 ${planInfo.color}`}>
-                <CardHeader className="pb-3">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle className="h-5 w-5 text-green-600" />
-                    <CardTitle className="text-lg">Plan Seleccionado</CardTitle>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="flex justify-between items-center">
-                    <div>
-                      <h3 className="font-semibold text-lg">{planInfo.name}</h3>
-                      <p className="text-sm text-gray-600">
-                        {form.getValues('subscriptionType') === 'agency' ? 'Plan para agencias' : 'Plan para agentes'}
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-2xl font-bold">
-                        {planInfo.monthlyPrice === 0 ? 'Gratis' : 
-                         form.getValues('isYearlyBilling') ? 
-                           `${Math.floor(planInfo.yearlyPrice / 12)}€` : 
-                           `${planInfo.monthlyPrice}€`}
-                      </div>
-                      <p className="text-sm text-gray-500">por mes</p>
-                      {form.getValues('isYearlyBilling') && planInfo.monthlyPrice > 0 && (
-                        <p className="text-xs text-green-600 font-medium">2 meses gratis</p>
-                      )}
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            ) : null;
-          })()}
-
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
               {/* Hide profile type selector for invitations */}

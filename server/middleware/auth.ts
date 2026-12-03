@@ -11,7 +11,6 @@ export interface SessionUser {
   phone: string | null;
   agencyId: number | null;
   agencyName: string | null;
-  subscriptionPlan: string | null;
   agentType: string | null;
   networkId: number | null;
   agentUuid?: string;

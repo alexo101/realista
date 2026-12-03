@@ -126,7 +126,6 @@ import { cache } from "./cache";
 import { fixPropertyGeocodingData } from "./utils/fix-property-geocoding";
 import multer from 'multer';
 import sharp from 'sharp';
-import { SALES_EMAIL, SALES_PHONE } from "@shared/salesContact";
 
 const ALLOWED_IMAGE_MIMES = new Set([
   "image/jpeg",
@@ -136,11 +135,10 @@ const ALLOWED_IMAGE_MIMES = new Set([
 ]);
 
 function professionalRegistrationDisabled(res: Response): void {
-  res.status(403).json({
-    code: "PRO_REGISTRATION_DISABLED",
-    message: "Professional registration is handled directly by Sales.",
-    salesEmail: SALES_EMAIL,
-    salesPhone: SALES_PHONE,
+  res.status(410).json({
+    code: "PROFILE_CLAIM_REQUIRED",
+    message: "Los perfiles profesionales se activan reclamando el perfil existente en Realista.",
+    claimUrl: "/realista-pro#reclamar-perfil",
   });
 }
 
@@ -692,7 +690,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
           phone: claimedClient.phone,
           agencyId: null,
           agencyName: null,
-          subscriptionPlan: null,
           clientUuid: claimedClient.uuid
         };
 
@@ -733,7 +730,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         phone: newClient.phone,
         agencyId: null,
         agencyName: null,
-        subscriptionPlan: null,
         clientUuid: newClient.uuid
       };
 
@@ -805,10 +801,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userData = {
         ...req.body,
         isAgent: req.body.isAgent === true,
-        // Handle subscription plan fields
-        subscriptionPlan: req.body.subscriptionPlan || null,
-        subscriptionType: req.body.subscriptionType || null,
-        isYearlyBilling: req.body.isYearlyBilling || false
       };
 
       console.log('Registro - Datos procesados:', userData);
@@ -872,311 +864,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Agency registration with subscription plan
-  app.post("/api/auth/register-agency", async (req, res) => {
-    try {
-      professionalRegistrationDisabled(res);
-      return;
+  app.post("/api/auth/register-agency", (_req, res) => professionalRegistrationDisabled(res));
 
-      console.log('Agency Registration - Datos recibidos:', req.body);
-      const { agencyName, city, email, password, name, surname, subscriptionPlan, isYearlyBilling } = req.body;
-
-      // Validate agency name
-      if (!agencyName || agencyName.trim().length < 2) {
-        return res.status(400).json({
-          message: "El nombre de la agencia es requerido (mínimo 2 caracteres)"
-        });
-      }
-
-      // Validate city
-      if (!city || !['Barcelona', 'Madrid'].includes(city)) {
-        return res.status(400).json({
-          message: "Por favor selecciona una ciudad válida (Barcelona o Madrid)"
-        });
-      }
-
-      // Validate admin name and surname
-      if (!name || name.trim().length < 2) {
-        return res.status(400).json({
-          message: "El nombre del administrador es requerido (mínimo 2 caracteres)"
-        });
-      }
-      if (!surname || surname.trim().length < 2) {
-        return res.status(400).json({
-          message: "El apellido del administrador es requerido (mínimo 2 caracteres)"
-        });
-      }
-
-      // Check if email already exists
-      const existingUser = await storage.getUserByEmail(email);
-      if (existingUser) {
-        return res.status(400).json({ 
-          message: "Ya existe una cuenta con este correo electrónico" 
-        });
-      }
-
-      // SECURITY: Always create agency on free tier (basica) first
-      // Stripe webhook will upgrade to paid plan only after successful payment
-      // This prevents users from accessing paid features by abandoning checkout
-      const FREE_TIER_LIMITS = {
-        subscriptionPlan: 'basica',
-        seatsLimit: 1,
-        activePropertiesLimit: 2,
-        isYearlyBilling: false
-      };
-
-      // Create agency with FREE tier - upgrade happens via Stripe webhook after payment
-      const agencyData = {
-        agencyName: agencyName.trim(),
-        city: city,
-        subscriptionPlan: FREE_TIER_LIMITS.subscriptionPlan,
-        isYearlyBilling: FREE_TIER_LIMITS.isYearlyBilling,
-        seatsLimit: FREE_TIER_LIMITS.seatsLimit,
-        activePropertiesLimit: FREE_TIER_LIMITS.activePropertiesLimit,
-      };
-
-      const agency = await storage.createAgency(agencyData);
-      console.log('Agency created:', agency.id);
-
-      // Create admin agent (agency_member type) with admin's personal information
-      const adminAgentData = {
-        email,
-        password,
-        name: name.trim(),
-        surname: surname.trim(),
-        agentType: 'agency_member',
-        city: city  // Use the same city as the agency
-      };
-
-      const adminAgent = await storage.createUser(adminAgentData);
-      console.log('Admin agent created:', adminAgent.id);
-
-      // Link admin agent to agency via agency_agents table (atomic with seat check)
-      await storage.addAgentToAgencyAtomic(
-        agency.id,
-        adminAgent.id,
-        'admin',
-        adminAgent.id // Admin triggered their own addition
-      );
-
-      // Create session with proper user object (free tier until payment confirmed)
-      (req as any).session.user = {
-        id: adminAgent.id,
-        email: adminAgent.email,
-        name: adminAgent.name,
-        surname: adminAgent.surname,
-        isAdmin: true, // Admin of the agency
-        isClient: false,
-        phone: null,
-        agencyId: agency.id,
-        agencyName: agency.agencyName,
-        subscriptionPlan: FREE_TIER_LIMITS.subscriptionPlan, // Always free tier until Stripe confirms payment
-        agentUuid: adminAgent.uuid
-      };
-      
-      await new Promise((resolve, reject) => {
-        (req as any).session.save((err: any) => {
-          if (err) reject(err);
-          else resolve(true);
-        });
-      });
-
-      // Send welcome email
-      try {
-        await sendWelcomeEmail(adminAgent.email, agencyData.agencyName, true);
-        console.log('Email de bienvenida enviado a:', adminAgent.email);
-      } catch (emailError) {
-        console.error('Error al enviar email de bienvenida:', emailError);
-      }
-
-      // For paid plans (pequeña, mediana, lider), create Stripe checkout session
-      let checkoutUrl: string | null = null;
-      let stripeError: string | null = null;
-      
-      const isPaidPlan = ['pequeña', 'mediana', 'lider'].includes(subscriptionPlan);
-      
-      if (isPaidPlan) {
-        try {
-          const { stripeService } = await import("./stripeService");
-          
-          const priceId = await stripeService.getPriceIdForPlan(subscriptionPlan, 'agency', isYearlyBilling);
-          if (!priceId) {
-            throw new Error(`No price found for agency plan: ${subscriptionPlan}`);
-          }
-          
-          console.log('Using price ID for agency:', priceId, 'plan:', subscriptionPlan);
-          
-          // Create Stripe customer for the agency
-          const customer = await stripeService.createCustomer(
-            email,
-            agencyName,
-            'agency',
-            agency.id
-          );
-          
-          // Save customer ID to agency
-          await stripeService.updateCustomerId('agency', agency.id, customer.id);
-          
-          const baseUrl = getPublicBaseUrl(req);
-          
-          const session = await stripeService.createCheckoutSession(
-            customer.id,
-            priceId,
-            `${baseUrl}/gestionar/${adminAgent.uuid}/calendario?payment=success`,
-            `${baseUrl}/gestionar/${adminAgent.uuid}/calendario?payment=cancelled`,
-            'agency',
-            agency.id,
-            subscriptionPlan, // Pass intended plan for audit/debugging
-            isYearlyBilling ? 'yearly' : 'monthly'
-          );
-          
-          checkoutUrl = session.url;
-          console.log('Stripe checkout session created for agency:', agency.id, 'priceId:', priceId, 'intendedPlan:', subscriptionPlan);
-        } catch (err) {
-          console.error('Error creating Stripe checkout for agency:', err);
-          if (!stripeError) {
-            stripeError = 'Error al procesar el pago. Puedes intentarlo de nuevo desde tu perfil.';
-          }
-        }
-      }
-
-      // Return user data without password (always free tier until payment confirmed)
-      const { password: _, ...userResponse } = adminAgent;
-      res.status(201).json({ 
-        ...userResponse, 
-        isAdmin: true,
-        isClient: false,
-        agencyId: agency.id,
-        agencyName: agency.agencyName,
-        role: 'admin',
-        subscriptionPlan: FREE_TIER_LIMITS.subscriptionPlan, // Free tier until Stripe confirms payment
-        isYearlyBilling: FREE_TIER_LIMITS.isYearlyBilling,
-        agentUuid: adminAgent.uuid,
-        checkoutUrl, // User must complete this to upgrade from free tier
-        stripeError
-      });
-    } catch (error) {
-      console.error('Error registering agency:', error);
-      res.status(500).json({ message: "Error al registrar la agencia" });
-    }
-  });
-
-  // Network (Franchise) registration
-  app.post("/api/auth/register-network", async (req, res) => {
-    try {
-      professionalRegistrationDisabled(res);
-      return;
-
-      console.log('Network Registration - Datos recibidos:', req.body);
-      const { networkName, email, password, name, surname, billingMode, subscriptionPlan } = req.body;
-
-      // Validate network name
-      if (!networkName || networkName.trim().length < 2) {
-        return res.status(400).json({
-          message: "El nombre de la red es requerido (mínimo 2 caracteres)"
-        });
-      }
-
-      // Validate admin name and surname
-      if (!name || name.trim().length < 2) {
-        return res.status(400).json({
-          message: "El nombre del administrador es requerido (mínimo 2 caracteres)"
-        });
-      }
-      if (!surname || surname.trim().length < 2) {
-        return res.status(400).json({
-          message: "El apellido del administrador es requerido (mínimo 2 caracteres)"
-        });
-      }
-
-      // Validate billing mode
-      if (!billingMode || !['network', 'agency'].includes(billingMode)) {
-        return res.status(400).json({
-          message: "Modo de facturación inválido"
-        });
-      }
-
-      // Check if email already exists
-      const existingUser = await storage.getUserByEmail(email);
-      if (existingUser) {
-        return res.status(400).json({ 
-          message: "Ya existe una cuenta con este correo electrónico" 
-        });
-      }
-
-      // Create network with subscription
-      const networkData = {
-        name: networkName.trim(),
-        billingMode,
-        subscriptionPlan: 'red_agencias',
-        isYearlyBilling: false, // Default to monthly, will be set during Stripe checkout
-      };
-
-      const network = await storage.createNetwork(networkData);
-      console.log('Network created:', network.id);
-
-      // Create network admin agent
-      const adminAgentData = {
-        email,
-        password,
-        name: name.trim(),
-        surname: surname.trim(),
-        agentType: 'network_admin' as const,
-        networkId: network.id,
-      };
-
-      const adminAgent = await storage.createUser(adminAgentData);
-      console.log('Network admin agent created:', adminAgent.id);
-
-      // Create session with proper user object
-      (req as any).session.user = {
-        id: adminAgent.id,
-        email: adminAgent.email,
-        name: adminAgent.name,
-        surname: adminAgent.surname,
-        isAdmin: true,
-        isClient: false,
-        isNetworkAdmin: true,
-        networkId: network.id,
-        networkName: network.name,
-        phone: null,
-        agentUuid: adminAgent.uuid
-      };
-      
-      await new Promise((resolve, reject) => {
-        (req as any).session.save((err: any) => {
-          if (err) reject(err);
-          else resolve(true);
-        });
-      });
-
-      // Send welcome email
-      try {
-        await sendWelcomeEmail(adminAgent.email, networkData.name, true);
-        console.log('Email de bienvenida enviado a:', adminAgent.email);
-      } catch (emailError) {
-        console.error('Error al enviar email de bienvenida:', emailError);
-      }
-
-      // Return user data without password
-      const { password: _, ...userResponse } = adminAgent;
-      res.status(201).json({ 
-        ...userResponse, 
-        isAdmin: true,
-        isClient: false,
-        isNetworkAdmin: true,
-        networkId: network.id,
-        networkName: network.name,
-        networkUuid: network.uuid,
-        networkSlug: network.slug,
-        subscriptionPlan: 'red_agencias',
-        agentUuid: adminAgent.uuid
-      });
-    } catch (error) {
-      console.error('Error registering network:', error);
-      res.status(500).json({ message: "Error al registrar la red de agencias" });
-    }
-  });
+  app.post("/api/auth/register-network", (_req, res) =>
+    res.status(410).json({ code: "ADMIN_PROVISIONING_REQUIRED", message: "Las cuentas de red las crea un administrador." }),
+  );
 
   // Validate invitation token and get details
   app.get("/api/auth/validate-invitation/:token", async (req, res) => {
@@ -1279,8 +971,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
           agencyId: agentRole.agencyId,
           agencyName: agency?.agencyName || null,
           role: 'member',
-          subscriptionPlan: agency?.subscriptionPlan || null,
-          isYearlyBilling: agency?.isYearlyBilling || false,
           agentUuid: activatedAgent.uuid
         });
       }
@@ -1317,15 +1007,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         surname: invitation.surname,
         agencyId: invitation.agencyId,
         agentType: 'agency_member',
-        subscriptionPlan: null, // Agency members inherit agency subscription
-        isYearlyBilling: false,
         city: null
       };
 
       const agent = await storage.createUser(agentData);
       console.log('Invited agent created (legacy):', agent.id, 'for agency:', invitation.agencyId);
 
-      // Link agent to agency via agency_agents table (atomic with seat check)
+      // Link agent to agency (atomic to keep membership relationships consistent).
       await storage.addAgentToAgencyAtomic(
         invitation.agencyId,
         agent.id,
@@ -1376,8 +1064,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         agencyId: invitation.agencyId,
         agencyName: agency.agencyName,
         role: 'member',
-        subscriptionPlan: agency.subscriptionPlan,
-        isYearlyBilling: agency.isYearlyBilling,
         agentUuid: agent.uuid
       });
     } catch (error) {
@@ -1386,134 +1072,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Agent registration with subscription plan
-  app.post("/api/auth/register-agent", async (req, res) => {
-    try {
-      professionalRegistrationDisabled(res);
-      return;
-
-      console.log('Agent Registration - Datos recibidos:', req.body);
-      const { email, password, subscriptionPlan, isYearlyBilling } = req.body;
-
-      // Check if email already exists
-      const existingUser = await storage.getUserByEmail(email);
-      if (existingUser) {
-        return res.status(400).json({ 
-          message: "Ya existe una cuenta con este correo electrónico" 
-        });
-      }
-
-      // SECURITY: Always create agent on free tier (basico) first
-      // Stripe webhook will upgrade to paid plan only after successful payment
-      // This prevents users from accessing paid features by abandoning checkout
-      const AGENT_FREE_TIER = {
-        subscriptionPlan: 'basico',
-        isYearlyBilling: false
-      };
-
-      // Create independent agent with FREE tier - upgrade happens via Stripe webhook after payment
-      const agentData = {
-        email,
-        password,
-        agentType: 'independent',
-        subscriptionPlan: AGENT_FREE_TIER.subscriptionPlan,
-        isYearlyBilling: AGENT_FREE_TIER.isYearlyBilling,
-        city: null
-      };
-
-      const agent = await storage.createUser(agentData);
-      console.log('Agent created:', agent.id);
-
-      // Create session with proper user object (free tier until payment confirmed)
-      (req as any).session.user = {
-        id: agent.id,
-        email: agent.email,
-        name: agent.name,
-        surname: agent.surname,
-        isAdmin: false, // Independent agents are not admins
-        isClient: false,
-        phone: agent.phone,
-        agencyId: null,
-        agencyName: null,
-        subscriptionPlan: AGENT_FREE_TIER.subscriptionPlan, // Always free tier until Stripe confirms payment
-        agentUuid: agent.uuid
-      };
-      
-      await new Promise((resolve, reject) => {
-        (req as any).session.save((err: any) => {
-          if (err) reject(err);
-          else resolve(true);
-        });
-      });
-
-      // Send welcome email
-      try {
-        await sendWelcomeEmail(agent.email, email.split('@')[0], true);
-        console.log('Email de bienvenida enviado a:', agent.email);
-      } catch (emailError) {
-        console.error('Error al enviar email de bienvenida:', emailError);
-      }
-
-      // For paid plans (lider), create Stripe checkout session
-      let checkoutUrl: string | null = null;
-      let stripeError: string | null = null;
-      
-      if (subscriptionPlan === 'lider') {
-        try {
-          const { stripeService } = await import("./stripeService");
-          
-          const priceId = await stripeService.getPriceIdForPlan('lider', 'agent', isYearlyBilling);
-          if (!priceId) {
-            throw new Error('No price found for agent lider plan');
-          }
-          
-          // Create Stripe customer
-          const customer = await stripeService.createCustomer(
-            agent.email,
-            agent.name || agent.email,
-            'agent',
-            agent.id
-          );
-          
-          // Save customer ID to agent
-          await stripeService.updateCustomerId('agent', agent.id, customer.id);
-          
-          const baseUrl = getPublicBaseUrl(req);
-          
-          const session = await stripeService.createCheckoutSession(
-            customer.id,
-            priceId,
-            `${baseUrl}/gestionar/${agent.uuid}/calendario?payment=success`,
-            `${baseUrl}/gestionar/${agent.uuid}/calendario?payment=cancelled`,
-            'agent',
-            agent.id,
-            subscriptionPlan, // Pass intended plan for audit/debugging
-            isYearlyBilling ? 'yearly' : 'monthly'
-          );
-          
-          checkoutUrl = session.url;
-          console.log('Stripe checkout session created for agent:', agent.id, 'priceId:', priceId, 'intendedPlan:', subscriptionPlan);
-        } catch (err) {
-          console.error('Error creating Stripe checkout for agent:', err);
-          stripeError = 'Error al procesar el pago. Puedes intentarlo de nuevo desde tu perfil.';
-        }
-      }
-
-      // Return user data without password
-      const { password: _, ...userResponse } = agent;
-      res.status(201).json({
-        ...userResponse,
-        isAdmin: false,
-        isClient: false,
-        agentUuid: agent.uuid,
-        checkoutUrl,
-        stripeError
-      });
-    } catch (error) {
-      console.error('Error registering agent:', error);
-      res.status(500).json({ message: "Error al registrar el agente" });
-    }
-  });
+  app.post("/api/auth/register-agent", (_req, res) => professionalRegistrationDisabled(res));
 
   // Get agencies managed by admin agent
   app.get("/api/agents/:adminId/agencies", async (req, res) => {
@@ -1811,7 +1370,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let isAdmin = false;
       let agencyId = null;
       let agencyName = null;
-      let subscriptionPlan = null;
 
       if (!isClient) {
         const agentRole = await storage.getAgentRole(authenticatedUser.id);
@@ -1821,16 +1379,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           authenticatedUser.agentType === "super_admin";
         agencyId = agentRole.agencyId;
 
-        // Get agency name and subscription plan if agent belongs to one
         if (agencyId) {
           const agency = await storage.getAgencyById(agencyId);
           if (agency) {
             agencyName = agency.agencyName;
-            subscriptionPlan = agency.subscriptionPlan;
           }
-        } else {
-          // For independent agents and privileged roles, use personal subscription
-          subscriptionPlan = authenticatedUser.subscriptionPlan || null;
         }
 
         await storage.touchAgentLastLogin(authenticatedUser.id);
@@ -1851,7 +1404,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         phone: authenticatedUser.phone,
         agencyId,
         agencyName,
-        subscriptionPlan,
         agentType: authenticatedUser.agentType || null,
         networkId: authenticatedUser.networkId || null,
         ...((!isClient && authenticatedUser.uuid) ? { agentUuid: authenticatedUser.uuid } : {}),
@@ -1880,7 +1432,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         isAdmin,
         agencyId,
         agencyName,
-        subscriptionPlan,
         agentType: authenticatedUser.agentType || null,
         networkId: authenticatedUser.networkId || null,
         csrfToken,
@@ -2080,29 +1631,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
         property.city = resolved.city;
         property.district = resolved.district;
-      }
-      
-      // Check active properties limit for agencies
-      if (property.agencyId) {
-        const agency = await storage.getAgencyById(property.agencyId);
-        if (agency) {
-          // null or undefined means unlimited, otherwise use the limit (default to 2 for basica if undefined)
-          const activePropertiesLimit = agency.activePropertiesLimit === undefined ? 2 : agency.activePropertiesLimit;
-          
-          // null means unlimited, skip the check
-          if (activePropertiesLimit !== null) {
-            const currentActiveCount = await storage.getActivePropertiesCount(property.agencyId);
-            
-            if (currentActiveCount >= activePropertiesLimit) {
-              return res.status(403).json({ 
-                message: `Has alcanzado el límite de ${activePropertiesLimit} propiedades activas de tu plan. Desactiva alguna propiedad existente o mejora tu plan en Realista Pro.`,
-                limitReached: true,
-                currentCount: currentActiveCount,
-                limit: activePropertiesLimit
-              });
-            }
-          }
-        }
       }
       
       const result = await storage.createProperty(property);
@@ -4141,7 +3669,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let isAdmin = false;
       let agencyId = null;
       let agencyName = null;
-      let subscriptionPlan = null;
       
       // Check if user is an admin of an agency
       const agentRole = await storage.getAgentRole(updatedUser.id);
@@ -4153,13 +3680,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const agency = await storage.getAgencyById(agencyId);
         if (agency) {
           agencyName = agency.agencyName;
-          subscriptionPlan = agency.subscriptionPlan;
         }
-      }
-      
-      // If user is not part of an agency but is an independent agent, use their own subscription
-      if (!agencyId && updatedUser.agentType === 'independent') {
-        subscriptionPlan = updatedUser.subscriptionPlan;
       }
       
       // Update session to keep it synchronized with database
@@ -4171,7 +3692,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
           isClient,
           agencyId,
           agencyName,
-          subscriptionPlan,
           agentUuid: updatedUser.uuid
         };
         
@@ -4192,7 +3712,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         isClient,
         agencyId,
         agencyName,
-        subscriptionPlan,
         agentUuid: updatedUser.uuid
       });
     } catch (error) {
@@ -6759,12 +6278,9 @@ Gracias!
     email: z.string().trim().email(),
     name: z.string().trim().min(2),
     surname: z.string().trim().min(2),
-    plan: z.string().trim().min(1),
-    isYearlyBilling: z.boolean().default(false),
     agencyName: z.string().trim().min(2).optional(),
     city: z.string().trim().min(2).optional(),
     networkName: z.string().trim().min(2).optional(),
-    billingMode: z.enum(["network", "agency"]).default("network"),
     language: z.enum(["es", "en", "fr"]).default("es"),
   });
 
@@ -6803,7 +6319,6 @@ Gracias!
           setup.token,
           input.language,
           profile,
-          input.plan,
         );
         await storage.createAdminAuditLog({
           actorId: req.user!.id,
@@ -6812,8 +6327,6 @@ Gracias!
           targetType: input.kind,
           targetId: String(result.agent.id),
           afterState: {
-            plan: input.plan,
-            isYearlyBilling: input.isYearlyBilling,
             emailSent,
             agencyId: result.agency?.id,
             networkId: result.network?.id,
@@ -6825,7 +6338,6 @@ Gracias!
           agentUuid: result.agent.uuid,
           agencyId: result.agency?.id,
           networkId: result.network?.id,
-          plan: input.plan,
           welcomeEmailSent: emailSent,
         });
       } catch (error: any) {
@@ -6861,9 +6373,7 @@ Gracias!
         });
         const role = await storage.getAgentRole(agent.id);
         const agency = role.agencyId ? await storage.getAgencyById(role.agencyId) : undefined;
-        const network = agent.networkId ? await storage.getNetworkById(agent.networkId) : undefined;
         const profile = agent.agentType === "network_admin" ? "network" : agency ? "agency" : "agent";
-        const plan = agency?.subscriptionPlan || network?.subscriptionPlan || agent.subscriptionPlan || "basico";
         const language = z.enum(["es", "en", "fr"]).catch("es").parse(req.body?.language);
         const emailSent = await sendProvisionWelcomeEmail(
           agent.email,
@@ -6871,7 +6381,6 @@ Gracias!
           setup.token,
           language,
           profile,
-          plan,
         );
         await storage.createAdminAuditLog({
           actorId: req.user!.id,
@@ -7315,11 +6824,8 @@ Gracias!
   });
 
   // Create new agency under network (network admin only)
-  app.post("/api/network-admin/agencies", requireAuth, async (req, res) => {
+  app.post("/api/network-admin/agencies", requireAuth, requireCsrfForStateChange, async (req, res) => {
     try {
-      professionalRegistrationDisabled(res);
-      return;
-
       const sessionUser = req.user;
       
       if (!sessionUser || sessionUser.agentType !== 'network_admin' || !sessionUser.networkId) {
@@ -7329,28 +6835,11 @@ Gracias!
       // Fetch full user for networkId (session has it now)
       const networkId = sessionUser.networkId;
       
-      const { name, city, plan } = req.body;
+      const { name, city } = req.body;
       
       if (!name || name.trim().length === 0) {
         return res.status(400).json({ error: "El nombre de la agencia es obligatorio" });
       }
-      
-      // Validate plan
-      const validPlans = ['basica', 'pequeña', 'mediana', 'lider'];
-      const normalizedPlan = (plan || 'basica').toLowerCase();
-      if (!validPlans.includes(normalizedPlan)) {
-        return res.status(400).json({ error: "Plan inválido" });
-      }
-      
-      // Determine limits based on plan
-      const planLimits: Record<string, { seats: number | null; properties: number | null }> = {
-        'basica': { seats: 1, properties: 2 },
-        'pequeña': { seats: 2, properties: 10 },
-        'mediana': { seats: 6, properties: 30 },
-        'lider': { seats: null, properties: null },
-      };
-      
-      const limits = planLimits[normalizedPlan];
       
       // Generate a unique slug
       const baseSlug = name.toLowerCase()
@@ -7371,9 +6860,6 @@ Gracias!
         city: city?.trim() || null,
         slug,
         networkId: networkId,
-        subscriptionPlan: normalizedPlan,
-        seatsLimit: limits.seats,
-        activePropertiesLimit: limits.properties,
       });
       
       res.status(201).json(newAgency);

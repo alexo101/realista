@@ -18,7 +18,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Building2, Users, Star, UserCircle, Building, MessageSquare, Plus, Calendar, ChevronLeft, ChevronRight, Mail, Phone, Pencil, Trash2, List, LayoutGrid, Eye, Send, Network, CreditCard, LogIn, Search, X, Clock, KeyRound, CalendarDays, Briefcase, Rocket, Sparkles, Zap, Flame, Wifi, Shield } from "lucide-react";
+import { Building2, Users, Star, UserCircle, Building, MessageSquare, Plus, Calendar, ChevronLeft, ChevronRight, Mail, Phone, Pencil, Trash2, List, LayoutGrid, Eye, Send, Network, LogIn, Search, X, Clock, KeyRound, CalendarDays, Briefcase, Rocket, Sparkles, Zap, Flame, Wifi, Shield } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { useAutosave } from "@/hooks/use-autosave";
@@ -43,7 +43,6 @@ import { TeamManagement } from "@/components/TeamManagement";
 import { ControlJornada } from "@/components/ControlJornada";
 import { ControlAusencias } from "@/components/ControlAusencias";
 import { NetworkManagement } from "@/components/NetworkManagement";
-import { BillingTab } from "@/components/BillingTab";
 import { PropertyManagement } from "@/components/PropertyManagement";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -95,8 +94,7 @@ const VALID_SECTIONS = [
   'equipo',
   'control-jornada',
   'control-ausencias',
-  'red',
-  'facturacion'
+  'red'
 ] as const;
 
 const CLIENT_PROPERTY_STATUS_OPTIONS: Array<{
@@ -1439,23 +1437,6 @@ export default function ManagePage() {
                 </div>
               </SidebarMenuItem>
 
-              <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
-                <SidebarMenuButton
-                  isActive={currentSection === "facturacion"}
-                      data-tour="sidebar-facturacion"
-                  onClick={() => navigate(`/gestionar/${user?.agentUuid}/facturacion`)}
-                  className="relative group"
-                  title={sidebarCollapsed ? t("nav.subscription_billing") : ""}
-                >
-                  <CreditCard className="h-4 w-4 flex-shrink-0" />
-                  {!sidebarCollapsed && <span>{t("nav.subscription_billing")}</span>}
-                  {sidebarCollapsed && (
-                    <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
-                      {t("nav.subscription_billing")}
-                    </div>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
           </SidebarMenu>
           </SidebarContent>
         </Sidebar>
@@ -3970,15 +3951,6 @@ export default function ManagePage() {
             <NetworkManagement networkId={user.networkId} />
           )}
 
-          {currentSection === "facturacion" && user?.id && (
-            <div data-tour="section-facturacion">
-              <BillingTab
-                entityType={user.isAdmin ? 'agency' : 'agent'}
-                entityId={user.isAdmin ? (user.agencyId || user.id) : user.id}
-                agentUuid={user.agentUuid || ''}
-              />
-            </div>
-          )}
           
         </main>
         {showFeatureTour && featureTour.ready && !activeTour && (

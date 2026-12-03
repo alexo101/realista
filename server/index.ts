@@ -1,13 +1,10 @@
 import express, { type Request, Response, NextFunction } from "express";
 import session from 'express-session';
 import connectPgSimple from 'connect-pg-simple';
-import { runMigrations } from 'stripe-replit-sync';
 import { pool } from "./db";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 import { initEmailService } from "./emailService";
-import { getStripeSync } from "./stripeClient";
-import { WebhookHandlers } from "./webhookHandlers";
 import { applyPendingMigrations } from "./bootstrap/applyMigrations";
 import { ensureSuperAdminUser } from "./bootstrap/superAdmin";
 import { migrateLegacyPlaintextPasswords } from "./bootstrap/passwordMigration";
@@ -16,35 +13,16 @@ import { isHotPathDebugEnabled } from "./debugLog";
 
 const app = express();
 
-// CRITICAL: Stripe webhook route MUST be registered BEFORE express.json()
-// This ensures the raw body is available for signature verification
-app.post(
-  '/api/stripe/webhook/:uuid',
-  express.raw({ type: 'application/json' }),
-  async (req, res) => {
-    const signature = req.headers['stripe-signature'];
-
-    if (!signature) {
-      return res.status(400).json({ error: 'Missing stripe-signature' });
-    }
-
-    try {
-      const sig = Array.isArray(signature) ? signature[0] : signature;
-
-      if (!Buffer.isBuffer(req.body)) {
-        console.error('STRIPE WEBHOOK ERROR: req.body is not a Buffer');
-        return res.status(500).json({ error: 'Webhook processing error' });
-      }
-
-      const { uuid } = req.params;
-      await WebhookHandlers.processWebhook(req.body as Buffer, sig, uuid);
-
-      res.status(200).json({ received: true });
-    } catch (error: any) {
-      console.error('Webhook error:', error.message);
-      res.status(400).json({ error: 'Webhook processing error' });
-    }
-  }
+// Retire legacy payment URLs explicitly so old webhooks or clients never receive
+// the SPA HTML document or accidentally recreate subscription state.
+app.all(/^\/api\/stripe(?:\/.*)?$/, (_req, res) => {
+  res.status(410).json({ code: "PAYMENTS_REMOVED", message: "Los pagos y las suscripciones ya no están disponibles." });
+});
+app.all(
+  /^\/api\/(?:agencies\/\d+\/upgrade-plan|super-admin\/agencies\/\d+\/subscription|networks\/\d+\/agencies\/\d+\/plan)$/,
+  (_req, res) => {
+    res.status(410).json({ code: "PAYMENTS_REMOVED", message: "Los cambios de planes ya no están disponibles." });
+  },
 );
 
 // Now apply JSON middleware for all other routes
@@ -199,51 +177,6 @@ app.use((req, res, next) => {
 
     // Ensure privileged account exists before serving traffic
     await ensureSuperAdminUser();
-
-    // Initialize Stripe schema and sync data
-    const databaseUrl = process.env.DATABASE_URL;
-    if (databaseUrl) {
-      try {
-        console.log('Initializing Stripe schema...');
-        await runMigrations({ databaseUrl });
-        console.log('Stripe schema ready');
-
-        // Get StripeSync instance and set up managed webhook
-        const stripeSync = await getStripeSync();
-        
-        console.log('Setting up managed webhook...');
-        // Use PUBLIC_BASE_URL for production, fall back to REPLIT_DOMAINS for development
-        const baseUrl = process.env.PUBLIC_BASE_URL || 
-                       (process.env.REPLIT_DOMAINS ? `https://${process.env.REPLIT_DOMAINS.split(',')[0]}` : null);
-        
-        if (!baseUrl) {
-          console.warn('WARNING: Neither PUBLIC_BASE_URL nor REPLIT_DOMAINS is set. Stripe webhooks will not work.');
-        } else {
-          const { webhook, uuid } = await stripeSync.findOrCreateManagedWebhook(
-            `${baseUrl}/api/stripe/webhook`,
-            {
-              enabled_events: ['*'],
-              description: 'Realista subscription webhook',
-            }
-          );
-          console.log(`Stripe webhook configured: ${webhook.url} (UUID: ${uuid})`);
-        }
-
-        // Sync all existing Stripe data in the background
-        stripeSync.syncBackfill()
-          .then(async () => {
-            console.log('Stripe data synced');
-            const { stripeService } = await import('./stripeService');
-            await stripeService.syncProductDescriptions();
-          })
-          .catch((err: any) => console.error('Error syncing Stripe data:', err));
-      } catch (stripeError) {
-        console.error('Warning: Could not initialize Stripe:', stripeError);
-        // Continue without Stripe - free features will still work
-      }
-    } else {
-      console.log('DATABASE_URL not set - Stripe integration disabled');
-    }
 
     const server = await registerRoutes(app);
 

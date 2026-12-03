@@ -1,4 +1,4 @@
-import { Switch, Route } from "wouter";
+import { Switch, Route, Redirect } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -25,7 +25,6 @@ import ClientProfile from "@/pages/client-profile";
 import RealistaPro from "@/pages/RealistaPro";
 import ClaimProfilePage from "@/pages/claim-profile";
 import NetworkAdmin from "@/pages/network-admin";
-import UpgradePlan from "@/pages/upgrade-plan";
 import ConfirmReview from "@/pages/confirm-review";
 import SuperAdminPage from "@/pages/super-admin";
 import AvisoLegal from "@/pages/aviso-legal";
@@ -33,6 +32,10 @@ import PoliticaPrivacidad from "@/pages/politica-privacidad";
 import PoliticaCookies from "@/pages/politica-cookies";
 import TerminosCondiciones from "@/pages/terminos-condiciones";
 import { SeoMetadata } from "@/components/SeoMetadata";
+
+function FreeClaimRedirect() {
+  return <Redirect to="/realista-pro#reclamar-perfil" />;
+}
 
 function Router() {
   return (
@@ -46,9 +49,9 @@ function Router() {
       <Route path="/restablecer-contrasena/:token" component={ResetPasswordPage} />
       <Route path="/activar-cuenta/:token" component={ResetPasswordPage} />
       <Route path="/registrarse" component={RegisterPage} />
-      <Route path="/registro-plan-agencia" component={RealistaPro} />
-      <Route path="/registro-plan-agente" component={RealistaPro} />
-      <Route path="/registro-plan-red" component={RealistaPro} />
+      <Route path="/registro-plan-agencia" component={FreeClaimRedirect} />
+      <Route path="/registro-plan-agente" component={FreeClaimRedirect} />
+      <Route path="/registro-plan-red" component={FreeClaimRedirect} />
       <Route path="/admin-red" component={NetworkAdmin} />
       <Route path="/super-admin" component={SuperAdminPage} />
       <Route path="/registro-cliente" component={ClientRegisterPage} />
@@ -69,7 +72,7 @@ function Router() {
       <Route path="/agencias/:slug" component={AgencyProfile} />
       <Route path="/gestionar/:agentUuid/:section" component={Manage} />
       <Route path="/gestionar" component={Manage} />
-      <Route path="/app/mejora-tu-plan" component={UpgradePlan} />
+      <Route path="/app/mejora-tu-plan" component={FreeClaimRedirect} />
       <Route path="/confirmar-resena/:token" component={ConfirmReview} />
       <Route path="/aviso-legal" component={AvisoLegal} />
       <Route path="/politica-privacidad" component={PoliticaPrivacidad} />
@@ -83,13 +86,13 @@ function Router() {
       <Route path="/activate-account/:token" component={ResetPasswordPage} />
       <Route path="/register" component={RegisterPage} />
       {/* Path-based registration routes must come BEFORE parameterless routes for wouter matching */}
-      <Route path="/agency-plan-register/:plan/:billing" component={RealistaPro} />
-      <Route path="/agent-plan-register/:plan/:billing" component={RealistaPro} />
-      <Route path="/network-plan-register/:plan/:billing" component={RealistaPro} />
+      <Route path="/agency-plan-register/:plan/:billing" component={FreeClaimRedirect} />
+      <Route path="/agent-plan-register/:plan/:billing" component={FreeClaimRedirect} />
+      <Route path="/network-plan-register/:plan/:billing" component={FreeClaimRedirect} />
       {/* Fallback routes for query param URLs */}
-      <Route path="/agency-plan-register" component={RealistaPro} />
-      <Route path="/agent-plan-register" component={RealistaPro} />
-      <Route path="/network-plan-register" component={RealistaPro} />
+      <Route path="/agency-plan-register" component={FreeClaimRedirect} />
+      <Route path="/agent-plan-register" component={FreeClaimRedirect} />
+      <Route path="/network-plan-register" component={FreeClaimRedirect} />
       <Route path="/client-register" component={ClientRegisterPage} />
       <Route path="/client-profile" component={ClientProfile} />
       <Route path="/search/buy" component={Search} />

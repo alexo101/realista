@@ -215,7 +215,6 @@ export async function sendProvisionWelcomeEmail(
   token: string,
   language: "es" | "en" | "fr",
   profile: "agency" | "agent" | "network",
-  plan: string,
 ): Promise<boolean> {
   try {
     const { client, fromEmail } = await getUncachableResendClient();
@@ -225,7 +224,7 @@ export async function sendProvisionWelcomeEmail(
         subject: "Tu acceso profesional a Realista está listo",
         title: "Bienvenido a Realista",
         greeting: `Hola ${name},`,
-        intro: `Ventas ha preparado tu acceso profesional (${profile}) con el plan ${plan}.`,
+        intro: `Tu acceso profesional gratuito (${profile}) está listo.`,
         action: "Activar mi cuenta",
         expiry: "Este enlace será válido durante 7 días y solo puede utilizarse una vez.",
       },
@@ -233,7 +232,7 @@ export async function sendProvisionWelcomeEmail(
         subject: "Your Realista professional access is ready",
         title: "Welcome to Realista",
         greeting: `Hello ${name},`,
-        intro: `Sales has prepared your professional access (${profile}) with the ${plan} tier.`,
+        intro: `Your free professional access (${profile}) is ready.`,
         action: "Activate my account",
         expiry: "This link is valid for 7 days and can only be used once.",
       },
@@ -241,7 +240,7 @@ export async function sendProvisionWelcomeEmail(
         subject: "Votre accès professionnel Realista est prêt",
         title: "Bienvenue sur Realista",
         greeting: `Bonjour ${name},`,
-        intro: `Notre équipe commerciale a préparé votre accès professionnel (${profile}) avec l'offre ${plan}.`,
+        intro: `Votre accès professionnel gratuit (${profile}) est prêt.`,
         action: "Activer mon compte",
         expiry: "Ce lien est valable pendant 7 jours et ne peut être utilisé qu'une seule fois.",
       },

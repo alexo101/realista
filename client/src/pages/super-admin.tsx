@@ -66,7 +66,7 @@ type ModerationQueueResponse = {
 type SearchResponse = {
   users: Array<{ id: number; name: string | null; email: string; role: string; status: string; kind: "agent" | "client" }>;
   listings: Array<{ uuid: string; title: string; moderationStatus: string; city: string | null; agencyName: string | null; agentName: string | null }>;
-  agencies: Array<{ id: number; agencyName: string; city: string | null; subscriptionPlan: string | null }>;
+  agencies: Array<{ id: number; agencyName: string; city: string | null }>;
 };
 
 type AgenciesResponse = {
@@ -74,7 +74,6 @@ type AgenciesResponse = {
     id: number;
     agencyName: string;
     city: string | null;
-    subscriptionPlan: string | null;
     adminEmail: string | null;
     agentCount: number;
     activeProperties: number;
@@ -110,20 +109,6 @@ const OPERATION_TRANSLATION_KEYS: Record<string, string> = {
   rent: "superAdmin.operation.rent",
 };
 
-const PLAN_TRANSLATION_KEYS: Record<string, string> = {
-  basica: "superAdmin.plans.basic",
-  básica: "superAdmin.plans.basic",
-  basic: "superAdmin.plans.basic",
-  pequeña: "superAdmin.plans.small",
-  pequena: "superAdmin.plans.small",
-  small: "superAdmin.plans.small",
-  mediana: "superAdmin.plans.medium",
-  medium: "superAdmin.plans.medium",
-  lider: "superAdmin.plans.leader",
-  líder: "superAdmin.plans.leader",
-  leader: "superAdmin.plans.leader",
-};
-
 const MODULE_TRANSLATION_KEYS: Record<string, string> = {
   dashboard: "superAdmin.modules.dashboard",
   users: "superAdmin.modules.users",
@@ -135,7 +120,6 @@ const MODULE_TRANSLATION_KEYS: Record<string, string> = {
   search: "superAdmin.modules.search",
   audit: "superAdmin.modules.audit",
   network_overview: "superAdmin.modules.networkOverview",
-  billing: "superAdmin.modules.billing",
   team: "superAdmin.modules.team",
   agency_profile: "superAdmin.modules.agencyProfile",
   properties: "superAdmin.modules.properties",
@@ -208,8 +192,6 @@ export default function SuperAdminPage() {
     agencyName: "",
     networkName: "",
     city: "Barcelona",
-    plan: "basica",
-    isYearlyBilling: false,
     language: "es",
   });
   const [lastProvisionedAgentId, setLastProvisionedAgentId] = useState<number | null>(null);
@@ -362,32 +344,10 @@ export default function SuperAdminPage() {
     },
   });
 
-  const agencyPlanMutation = useMutation({
-    mutationFn: async (payload: { agencyId: number; plan: string }) =>
-      apiRequest("PATCH", `/api/super-admin/agencies/${payload.agencyId}/subscription`, {
-        plan: payload.plan,
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [agenciesApiUrl] });
-      queryClient.invalidateQueries({ queryKey: ["/api/super-admin/dashboard"] });
-      toast({ title: t("superAdmin.toasts.planUpdated") });
-    },
-    onError: () => {
-      toast({
-        title: t("superAdmin.toasts.error"),
-        description: t("superAdmin.toasts.planUpdateFailed"),
-        variant: "destructive",
-      });
-    },
-  });
-
   const provisionMutation = useMutation({
     mutationFn: async () => apiRequest("POST", "/api/super-admin/provision", {
       kind: provisionKind,
       ...provisionForm,
-      billingMode: "network",
-      plan: provisionKind === "network" ? "red_agencias" : provisionForm.plan,
-      isYearlyBilling: provisionKind === "network" ? false : provisionForm.isYearlyBilling,
     }),
     onSuccess: (result) => {
       setLastProvisionedAgentId(result.agentId);
@@ -529,11 +489,7 @@ export default function SuperAdminPage() {
                     {globalSearchResult.data.agencies.slice(0, 5).map((result) => (
                       <div key={result.id} className="text-sm">
                         <p className="font-medium">{result.agencyName}</p>
-                        <p className="text-muted-foreground">
-                          {result.subscriptionPlan
-                            ? translateKnownValue(t, PLAN_TRANSLATION_KEYS, result.subscriptionPlan)
-                            : t("superAdmin.search.noPlan")}
-                        </p>
+                        <p className="text-muted-foreground">{result.city || t("superAdmin.search.noCity")}</p>
                       </div>
                     ))}
                   </CardContent>
@@ -576,10 +532,6 @@ export default function SuperAdminPage() {
                   <Select value={provisionKind} onValueChange={(value) => {
                     const kind = value as typeof provisionKind;
                     setProvisionKind(kind);
-                    setProvisionForm((current) => ({
-                      ...current,
-                      plan: kind === "agent" ? "basico" : kind === "network" ? "red_agencias" : "basica",
-                    }));
                   }}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -599,36 +551,6 @@ export default function SuperAdminPage() {
                   )}
                   {provisionKind === "network" && (
                     <Input placeholder={t("superAdmin.provisioning.networkName")} required value={provisionForm.networkName} onChange={(e) => setProvisionForm({ ...provisionForm, networkName: e.target.value })} />
-                  )}
-                  {provisionKind !== "network" && (
-                    <Select value={provisionForm.plan} onValueChange={(plan) => setProvisionForm({ ...provisionForm, plan })}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        {provisionKind === "agency" ? (
-                          <>
-                            <SelectItem value="basica">{t("superAdmin.plans.basic")}</SelectItem>
-                            <SelectItem value="pequeña">{t("superAdmin.plans.small")}</SelectItem>
-                            <SelectItem value="mediana">{t("superAdmin.plans.medium")}</SelectItem>
-                            <SelectItem value="lider">{t("superAdmin.plans.leader")}</SelectItem>
-                          </>
-                        ) : (
-                          <>
-                            <SelectItem value="basico">{t("superAdmin.provisioning.agentBasic")}</SelectItem>
-                            <SelectItem value="lider">{t("superAdmin.plans.leader")}</SelectItem>
-                          </>
-                        )}
-                      </SelectContent>
-                    </Select>
-                  )}
-                  {provisionKind !== "network" && (
-                    <label className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={provisionForm.isYearlyBilling}
-                        onChange={(e) => setProvisionForm({ ...provisionForm, isYearlyBilling: e.target.checked })}
-                      />
-                      {t("superAdmin.provisioning.yearly")}
-                    </label>
                   )}
                   <Select value={provisionForm.language} onValueChange={(language) => setProvisionForm({ ...provisionForm, language })}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
@@ -707,7 +629,6 @@ export default function SuperAdminPage() {
                       <TableHead>{t("superAdmin.table.admin")}</TableHead>
                       <TableHead>{t("superAdmin.table.agents")}</TableHead>
                       <TableHead>{t("superAdmin.table.properties")}</TableHead>
-                      <TableHead>{t("superAdmin.table.plan")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -715,7 +636,7 @@ export default function SuperAdminPage() {
                       !agenciesQueryResult.isLoading &&
                       !agenciesQueryResult.isError ? (
                       <TableRow>
-                        <TableCell colSpan={6} className="text-center text-muted-foreground">
+                        <TableCell colSpan={5} className="text-center text-muted-foreground">
                           {t("superAdmin.empty")}
                         </TableCell>
                       </TableRow>
@@ -727,30 +648,6 @@ export default function SuperAdminPage() {
                           <TableCell>{agency.adminEmail || "-"}</TableCell>
                           <TableCell>{agency.agentCount}</TableCell>
                           <TableCell>{agency.activeProperties}</TableCell>
-                          <TableCell>
-                            <Select
-                              value={agency.subscriptionPlan || "basica"}
-                              onValueChange={(value) =>
-                                agencyPlanMutation.mutate({
-                                  agencyId: agency.id,
-                                  plan: value,
-                                })
-                              }
-                              disabled={agencyPlanMutation.isPending}
-                            >
-                              <SelectTrigger className="w-40">
-                              <SelectValue>
-                                {translateKnownValue(t, PLAN_TRANSLATION_KEYS, agency.subscriptionPlan || "basica")}
-                              </SelectValue>
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="basica">{t("superAdmin.plans.basic")}</SelectItem>
-                                <SelectItem value="pequeña">{t("superAdmin.plans.small")}</SelectItem>
-                                <SelectItem value="mediana">{t("superAdmin.plans.medium")}</SelectItem>
-                                <SelectItem value="lider">{t("superAdmin.plans.leader")}</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </TableCell>
                         </TableRow>
                       ))
                     )}

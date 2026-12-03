@@ -266,11 +266,9 @@ export function registerClaimRoutes(app: Express, deps: ClaimRouteDeps) {
 
       const role = await storage.getAgentRole(user.id);
       let agencyName: string | null = null;
-      let subscriptionPlan: string | null = user.subscriptionPlan || null;
       if (role.agencyId) {
         const agency = await storage.getAgencyById(role.agencyId);
         agencyName = agency?.agencyName ?? null;
-        subscriptionPlan = agency?.subscriptionPlan ?? null;
       }
       const isAdmin = role.role === "admin" || user.agentType === "network_admin";
       await new Promise<void>((resolve, reject) => {
@@ -286,7 +284,6 @@ export function registerClaimRoutes(app: Express, deps: ClaimRouteDeps) {
         phone: user.phone,
         agencyId: role.agencyId,
         agencyName,
-        subscriptionPlan,
         agentType: user.agentType || null,
         networkId: user.networkId || null,
         agentUuid: user.uuid,

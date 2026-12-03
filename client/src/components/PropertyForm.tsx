@@ -1373,58 +1373,33 @@ export function PropertyForm({
               <FormField
                 control={form.control}
                 name="description"
-                render={({ field }) => {
-                  const { user } = useUser();
-                  return (
-                    <FormItem>
-                      <div className="flex items-center justify-between mb-2">
-                        {labelWithSaved("description", <>{t("propertyForm.label.description")} *</>)}
-                        {user?.subscriptionPlan === "basica" ? (
-                          <TooltipProvider>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  disabled
-                                  data-testid="button-generate-disabled"
-                                >
-                                  <Sparkles className="mr-2 h-4 w-4" />
-                                  {t("propertyForm.button.generate")}
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>
-                                <p>{t("propertyForm.tooltip.ai_premium_only")}</p>
-                              </TooltipContent>
-                            </Tooltip>
-                          </TooltipProvider>
-                        ) : (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={generateDescription}
-                            disabled={isGeneratingDescription}
-                            data-testid="button-generate-description"
-                          >
-                            <Sparkles className="mr-2 h-4 w-4" />
-                            {isGeneratingDescription ? t("propertyForm.button.generating") : t("propertyForm.button.generate")}
-                          </Button>
-                        )}
-                      </div>
-                      <FormControl>
-                        <Textarea
-                          {...field}
-                          placeholder={t("propertyForm.placeholder.description")}
-                          rows={8}
-                          data-testid="textarea-description"
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  );
-                }}
+                render={({ field }) => (
+                  <FormItem>
+                    <div className="flex items-center justify-between mb-2">
+                      {labelWithSaved("description", <>{t("propertyForm.label.description")} *</>)}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={generateDescription}
+                        disabled={isGeneratingDescription}
+                        data-testid="button-generate-description"
+                      >
+                        <Sparkles className="mr-2 h-4 w-4" />
+                        {isGeneratingDescription ? t("propertyForm.button.generating") : t("propertyForm.button.generate")}
+                      </Button>
+                    </div>
+                    <FormControl>
+                      <Textarea
+                        {...field}
+                        placeholder={t("propertyForm.placeholder.description")}
+                        rows={8}
+                        data-testid="textarea-description"
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
               />
             </div>
 

@@ -1350,39 +1350,17 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                   <FormItem>
                     <div className="flex items-center justify-between mb-2">
                       <FormLabel>{t("propertyForm.label.description")} *</FormLabel>
-                      {user?.subscriptionPlan === "basica" ? (
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                disabled
-                                data-testid="button-generate-disabled"
-                              >
-                                <Sparkles className="mr-2 h-4 w-4" />
-                                {t("propertyForm.button.generate")}
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              <p>{t("propertyForm.tooltip.ai_premium_only")}</p>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      ) : (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={generateDescription}
-                          disabled={isGeneratingDescription}
-                          data-testid="button-generate-description"
-                        >
-                          <Sparkles className="mr-2 h-4 w-4" />
-                          {isGeneratingDescription ? t("propertyForm.button.generating") : t("propertyForm.button.generate")}
-                        </Button>
-                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={generateDescription}
+                        disabled={isGeneratingDescription}
+                        data-testid="button-generate-description"
+                      >
+                        <Sparkles className="mr-2 h-4 w-4" />
+                        {isGeneratingDescription ? t("propertyForm.button.generating") : t("propertyForm.button.generate")}
+                      </Button>
                     </div>
                     <FormControl>
                       <Textarea
