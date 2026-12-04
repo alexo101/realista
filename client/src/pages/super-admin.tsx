@@ -13,7 +13,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Loader2, ShieldCheck, Users, Home, Search, Plus } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Loader2, ShieldCheck, Users, Home, Search, Plus, Info } from "lucide-react";
 import { SectionVisibilityManager } from "@/components/SectionVisibilityManager";
 import { moderationCopy } from "@/components/PropertyModerationNotice";
 import { pendingFraudReports } from "@shared/fraud-report-review";
@@ -101,26 +102,14 @@ const STATUS_TRANSLATION_KEYS: Record<string, string> = {
   inactive: "superAdmin.status.inactive",
 };
 
-const MODULE_TRANSLATION_KEYS: Record<string, string> = {
-  dashboard: "superAdmin.modules.dashboard",
-  users: "superAdmin.modules.users",
-  listings: "superAdmin.modules.listings",
-  moderation: "superAdmin.modules.moderation",
-  agencies: "superAdmin.modules.agencies",
-  permissions: "superAdmin.modules.permissions",
-  roles: "superAdmin.modules.roles",
-  search: "superAdmin.modules.search",
-  audit: "superAdmin.modules.audit",
-  network_overview: "superAdmin.modules.networkOverview",
-  team: "superAdmin.modules.team",
-  agency_profile: "superAdmin.modules.agencyProfile",
-  properties: "superAdmin.modules.properties",
-  clients: "superAdmin.modules.clients",
-  profile: "superAdmin.modules.profile",
-  messages: "superAdmin.modules.messages",
-  favorites: "superAdmin.modules.favorites",
-  saved_searches: "superAdmin.modules.savedSearches",
-};
+const ROLE_GUIDE = [
+  ["superAdmin.roles.superAdmin", "superAdmin.roleGuide.superAdmin"],
+  ["superAdmin.roles.networkAdmin", "superAdmin.roleGuide.networkAdmin"],
+  ["superAdmin.roles.agencyAdmin", "superAdmin.roleGuide.agencyAdmin"],
+  ["superAdmin.roles.agencyMember", "superAdmin.roleGuide.agencyMember"],
+  ["superAdmin.roles.agent", "superAdmin.roleGuide.agent"],
+  ["superAdmin.roles.client", "superAdmin.roleGuide.client"],
+] as const;
 
 function translateKnownValue(
   t: (key: string, options?: Record<string, string | number>) => string,
@@ -249,12 +238,6 @@ export default function SuperAdminPage() {
   const agenciesQueryResult = useQuery<AgenciesResponse>({
     queryKey: [agenciesApiUrl],
     queryFn: () => fetchJson(agenciesApiUrl),
-    enabled: user?.agentType === "super_admin",
-  });
-
-  const permissionsMatrixQuery = useQuery<Record<string, string[]>>({
-    queryKey: ["/api/super-admin/permissions/matrix"],
-    queryFn: () => fetchJson("/api/super-admin/permissions/matrix"),
     enabled: user?.agentType === "super_admin",
   });
 
@@ -508,10 +491,9 @@ export default function SuperAdminPage() {
         </Card>
 
         <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
+          <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
             <TabsTrigger value="overview">{t("superAdmin.tabs.overview")}</TabsTrigger>
             <TabsTrigger value="access">{t("superAdmin.tabs.accessManagement")}</TabsTrigger>
-            <TabsTrigger value="roles">{t("superAdmin.tabs.roles")}</TabsTrigger>
             <TabsTrigger value="moderation">{t("superAdmin.tabs.moderation")}</TabsTrigger>
             <TabsTrigger value="visibility" data-testid="tab-visibility">{t("superAdmin.tabs.visibility")}</TabsTrigger>
           </TabsList>
@@ -706,7 +688,43 @@ export default function SuperAdminPage() {
                     <TableRow>
                       <TableHead>{t("superAdmin.table.name")}</TableHead>
                       <TableHead>{t("superAdmin.table.email")}</TableHead>
-                      <TableHead>{t("superAdmin.table.role")}</TableHead>
+                      <TableHead>
+                        <div className="flex items-center gap-1">
+                          {t("superAdmin.table.role")}
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 text-muted-foreground"
+                                aria-label={t("superAdmin.roleGuide.open")}
+                                data-testid="role-guide-trigger"
+                              >
+                                <Info className="h-4 w-4" aria-hidden="true" />
+                              </Button>
+                            </PopoverTrigger>
+                            <PopoverContent
+                              align="start"
+                              className="w-[min(24rem,calc(100vw-2rem))] max-h-[min(70vh,32rem)] overflow-y-auto"
+                              aria-label={t("superAdmin.roleGuide.open")}
+                              data-testid="role-guide"
+                            >
+                              <h3 className="font-semibold text-foreground">{t("superAdmin.roleGuide.open")}</h3>
+                              <p className="mt-1 text-sm text-muted-foreground">{t("superAdmin.roleGuide.intro")}</p>
+                              <dl className="mt-4 space-y-3 text-sm">
+                                {ROLE_GUIDE.map(([label, description]) => (
+                                  <div key={label}>
+                                    <dt className="font-medium text-foreground">{t(label)}</dt>
+                                    <dd className="mt-0.5 text-muted-foreground">{t(description)}</dd>
+                                  </div>
+                                ))}
+                              </dl>
+                              <p className="mt-4 border-t pt-3 text-sm text-muted-foreground">{t("superAdmin.roleGuide.note")}</p>
+                            </PopoverContent>
+                          </Popover>
+                        </div>
+                      </TableHead>
                       <TableHead>{t("superAdmin.table.agency")}</TableHead>
                       <TableHead>{t("superAdmin.table.status")}</TableHead>
                       <TableHead>{t("superAdmin.table.lastLogin")}</TableHead>
@@ -788,45 +806,6 @@ export default function SuperAdminPage() {
                     )}
                   </TableBody>
                 </Table>
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value="roles" className="space-y-4">
-            <Card>
-              <CardHeader>
-                <CardTitle>{t("superAdmin.roles.title")}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <QueryState
-                  isLoading={permissionsMatrixQuery.isLoading}
-                  isError={permissionsMatrixQuery.isError}
-                  t={t}
-                />
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {Object.entries(permissionsMatrixQuery.data || {}).length === 0 &&
-                    !permissionsMatrixQuery.isLoading &&
-                    !permissionsMatrixQuery.isError ? (
-                    <p className="text-sm text-muted-foreground">{t("superAdmin.empty")}</p>
-                  ) : (
-                    Object.entries(permissionsMatrixQuery.data || {}).map(([role, modules]) => (
-                      <Card key={role}>
-                        <CardHeader>
-                          <CardTitle className="text-base">
-                            {translateKnownValue(t, ROLE_TRANSLATION_KEYS, role)}
-                          </CardTitle>
-                        </CardHeader>
-                        <CardContent className="flex flex-wrap gap-2">
-                          {modules.map((module) => (
-                            <Badge key={module} variant="outline">
-                              {translateKnownValue(t, MODULE_TRANSLATION_KEYS, module)}
-                            </Badge>
-                          ))}
-                        </CardContent>
-                      </Card>
-                    ))
-                  )}
-                </div>
               </CardContent>
             </Card>
           </TabsContent>
