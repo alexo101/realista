@@ -155,6 +155,13 @@
       "when": 1796392800000,
       "tag": "0021_property_content_moderation",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796479200000,
+      "tag": "0022_reviewed_fraud_reports",
+      "breakpoints": true
     }
   ]
 }

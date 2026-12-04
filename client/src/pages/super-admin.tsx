@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Loader2, ShieldCheck, Users, Home, Search, Plus } from "lucide-react";
 import { SectionVisibilityManager } from "@/components/SectionVisibilityManager";
 import { moderationCopy } from "@/components/PropertyModerationNotice";
+import { pendingFraudReports } from "@shared/fraud-report-review";
 
 type DashboardStats = {
   totalUsers: number;
@@ -56,6 +57,7 @@ type Listing = {
   agencyName?: string | null;
   agentName?: string | null;
   fraudCount: number;
+  fraudReviewedCount: number;
   createdAt: string;
 };
 
@@ -321,6 +323,25 @@ export default function SuperAdminPage() {
         description: t("superAdmin.toasts.moderationUpdateFailed"),
         variant: "destructive",
       });
+    },
+  });
+
+  const dismissFraudMutation = useMutation({
+    mutationFn: (listing: Listing) => apiRequest("POST", `/api/super-admin/properties/${listing.uuid}/dismiss-fraud`, {
+      total: listing.fraudCount,
+      reviewed: listing.fraudReviewedCount,
+    }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [moderationUrl] });
+      queryClient.invalidateQueries({ queryKey: ["/api/super-admin/dashboard"] });
+      queryClient.invalidateQueries({ predicate: query => String(query.queryKey[0]).includes("/fraud-count") });
+      setReviewing(null);
+      toast({ title: copy.dismissed });
+    },
+    onError: () => {
+      queryClient.invalidateQueries({ queryKey: [moderationUrl] });
+      setReviewing(null);
+      toast({ title: copy.dismissFailed, variant: "destructive" });
     },
   });
 
@@ -836,7 +857,8 @@ export default function SuperAdminPage() {
                       <p className="text-sm text-muted-foreground">
                         {listing.moderationRevision && ["flagged", "scan_error", "rejected"].includes(listing.moderationStatus)
                           ? copy[listing.moderationStatus as "flagged" | "scan_error" | "rejected"] : ""}
-                        {listing.fraudCount > 0 ? ` · ${copy.fraud}: ${listing.fraudCount}` : ""}
+                        {pendingFraudReports(listing.fraudCount, listing.fraudReviewedCount) > 0
+                          ? ` · ${copy.fraud}: ${pendingFraudReports(listing.fraudCount, listing.fraudReviewedCount)}` : ""}
                       </p>
                     </div>
                     <Button size="sm" variant="outline" onClick={() => { setReviewing(listing); setReviewReason(""); }}>{copy.preview}</Button>
@@ -856,14 +878,20 @@ export default function SuperAdminPage() {
                 {reviewing && <>
                   <p className="font-medium">{copy.description}</p><p className="whitespace-pre-wrap">{reviewing.description}</p>
                   <p className="font-medium">{copy.items}: {(reviewing.moderationFlaggedItems || []).join(", ") || "—"}</p>
-                  <p className="font-medium">{copy.fraud}: {reviewing.fraudCount}</p>
+                  <p className="font-medium">{copy.fraud}: {pendingFraudReports(reviewing.fraudCount, reviewing.fraudReviewedCount)}</p>
                   <p className="font-medium">{copy.images}</p>
                   <div className="grid grid-cols-2 gap-2">{(reviewing.imageUrls || []).map((image, index) => <img className="w-full rounded object-cover" src={image} key={`${image}-${index}`} alt={`${copy.images} ${index + 1}`} />)}</div>
                   <Input placeholder={copy.reason} value={reviewReason} onChange={e => setReviewReason(e.target.value)} />
+                  {pendingFraudReports(reviewing.fraudCount, reviewing.fraudReviewedCount) > 0 &&
+                    <p className="text-sm text-muted-foreground">{copy.dismissInfo}</p>}
+                  {reviewing.moderationRevision && reviewing.moderationStatus === "flagged" &&
+                    <p className="text-sm text-muted-foreground">{copy.dismissContentInfo}</p>}
                   <div className="flex flex-wrap gap-2">
                     {reviewing.moderationRevision && ["flagged", "scan_error", "rejected"].includes(reviewing.moderationStatus) &&
-                      <Button disabled={moderationMutation.isPending} onClick={() => moderationMutation.mutate({uuid: reviewing.uuid, moderationStatus: "approved", moderationRevision: reviewing.moderationRevision})}>{copy.approve}</Button>}
-                    <Button variant="destructive" disabled={moderationMutation.isPending} onClick={() => moderationMutation.mutate({uuid: reviewing.uuid, moderationStatus: "rejected", moderationRevision: reviewing.moderationRevision, moderationReason: reviewReason})}>{copy.reject}</Button>
+                      <Button disabled={moderationMutation.isPending || dismissFraudMutation.isPending} onClick={() => moderationMutation.mutate({uuid: reviewing.uuid, moderationStatus: "approved", moderationRevision: reviewing.moderationRevision})}>{reviewing.moderationStatus === "flagged" ? copy.dismissContent : copy.approve}</Button>}
+                    {pendingFraudReports(reviewing.fraudCount, reviewing.fraudReviewedCount) > 0 &&
+                      <Button variant="outline" disabled={dismissFraudMutation.isPending || moderationMutation.isPending} onClick={() => dismissFraudMutation.mutate(reviewing)}>{copy.dismissFraud}</Button>}
+                    <Button variant="destructive" disabled={moderationMutation.isPending || dismissFraudMutation.isPending} onClick={() => moderationMutation.mutate({uuid: reviewing.uuid, moderationStatus: "rejected", moderationRevision: reviewing.moderationRevision, moderationReason: reviewReason})}>{copy.reject}</Button>
                   </div>
                 </>}
               </DialogContent>

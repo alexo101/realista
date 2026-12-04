@@ -193,6 +193,7 @@ export const properties = pgTable("properties", {
   isActive: boolean("is_active").default(true).notNull(), // Para activar/desactivar la visibilidad de la propiedad
   isDraft: boolean("is_draft").default(true).notNull(), // Borrador: true hasta completar todos los pasos
   fraudCount: integer("fraud_count").default(0).notNull(), // Contador de reportes de fraude
+  fraudReviewedCount: integer("fraud_reviewed_count").default(0).notNull(), // Reportes ya descartados, conservados en el historial
   moderationStatus: text("moderation_status").default("pending").notNull(), // pending, approved, rejected
   moderatedBy: integer("moderated_by").references(() => agents.id, { onDelete: "set null" }),
   moderatedAt: timestamp("moderated_at"),

@@ -17,7 +17,9 @@ import {
   insertPropertyVisitRequestSchema,
   type Inquiry,
   properties as propertyTable,
+  adminAuditLogs,
 } from "@shared/schema";
+import { pendingFraudReports } from "@shared/fraud-report-review";
 import { z } from "zod";
 import { registerClaimRoutes } from "./claimRoutes";
 import {
@@ -397,7 +399,7 @@ async function userCanManageProperty(
 const protectedPropertyFields = [
   "moderationStatus", "moderatedBy", "moderatedAt", "moderationReason",
   "moderationRevision", "moderationRequestedActive", "moderationFlaggedItems",
-  "fraudCount", "viewCount", "uuid", "slug", "createdAt",
+  "fraudCount", "fraudReviewedCount", "viewCount", "uuid", "slug", "createdAt",
 ] as const;
 
 function propertyForSubmission(input: Record<string, any>, current?: any) {
@@ -443,6 +445,7 @@ function clientListingPayload(body: unknown) {
     "clientId",
     "managementStatus",
     "fraudCount",
+    "fraudReviewedCount",
     "moderationStatus",
     "moderatedBy",
     "moderatedAt",
@@ -2700,7 +2703,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.status(201).json({ 
         message: "Reporte de fraude enviado exitosamente",
-        fraudCount: updatedProperty?.fraudCount || 0
+        fraudCount: updatedProperty ? pendingFraudReports(updatedProperty.fraudCount, updatedProperty.fraudReviewedCount) : 0
       });
     } catch (error) {
       console.error('Error reporting property fraud:', error);
@@ -2717,7 +2720,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Property not found" });
       }
 
-      res.status(200).json({ fraudCount: property.fraudCount || 0 });
+      res.status(200).json({ fraudCount: pendingFraudReports(property.fraudCount, property.fraudReviewedCount) });
     } catch (error) {
       console.error('Error getting property fraud count:', error);
       res.status(500).json({ message: "Error al obtener el contador de reportes" });
@@ -6070,7 +6073,7 @@ Gracias!
       const filter = String(req.query.filter || "all");
       const query = String(req.query.query || "").trim().slice(0, 100);
       const content = and(sql`${propertyTable.moderationRevision} IS NOT NULL`, sql`${propertyTable.moderationStatus} IN ('flagged', 'scan_error', 'rejected')`);
-      const fraud = sql`${propertyTable.fraudCount} > 0`;
+      const fraud = sql`${propertyTable.fraudCount} > ${propertyTable.fraudReviewedCount}`;
       const kind = filter === "content" ? content : filter === "fraud" ? fraud : or(content, fraud);
       const where = and(eq(propertyTable.isDraft, false), kind, query ? sql`${propertyTable.title} ILIKE ${`%${query}%`}` : undefined);
       const [items, [total]] = await Promise.all([
@@ -6082,6 +6085,43 @@ Gracias!
     } catch (error) {
       console.error("Error fetching moderation queue:", error);
       res.status(500).json({ message: "Error al obtener cola de moderación" });
+    }
+  });
+
+  app.post("/api/super-admin/properties/:uuid/dismiss-fraud", requireAuth, requireSuperAdmin, requireCsrfForStateChange, async (req, res) => {
+    try {
+      const { total, reviewed } = z.object({
+        total: z.number().int().nonnegative(),
+        reviewed: z.number().int().nonnegative(),
+      }).parse(req.body);
+      if (total <= reviewed) return res.status(400).json({ message: "No open reports to dismiss" });
+      const updated = await db.transaction(async tx => {
+        const [result] = await tx.update(propertyTable)
+          .set({ fraudReviewedCount: total })
+          .where(and(
+            eq(propertyTable.uuid, req.params.uuid),
+            eq(propertyTable.fraudCount, total),
+            eq(propertyTable.fraudReviewedCount, reviewed),
+          )).returning({ uuid: propertyTable.uuid });
+        if (!result) return null;
+        await tx.insert(adminAuditLogs).values({
+          actorId: req.user!.id,
+          actorEmail: req.user!.email,
+          action: "property_fraud_reports_dismissed",
+          targetType: "property",
+          targetId: result.uuid,
+          beforeState: { totalReports: total, reviewedReports: reviewed },
+          afterState: { totalReports: total, reviewedReports: total },
+          metadata: { source: "super_admin" },
+        });
+        return result;
+      });
+      if (!updated) return res.status(409).json({ message: "Reports changed; refresh before reviewing them" });
+      res.json({ dismissed: total - reviewed });
+    } catch (error) {
+      if (error instanceof z.ZodError) return res.status(400).json({ message: "Invalid report counts" });
+      console.error("Error dismissing fraud reports:", error);
+      res.status(500).json({ message: "Could not dismiss reports" });
     }
   });
 
@@ -6102,7 +6142,7 @@ Gracias!
         const current = await storage.getPropertyByUuid(uuid);
         if (!current) return res.status(404).json({ message: "Listado no encontrado" });
         const contentReview = !!current.moderationRevision && ["flagged", "scan_error", "rejected"].includes(current.moderationStatus);
-        const fraudRejection = moderationStatus === "rejected" && current.fraudCount > 0 && current.moderationStatus !== "scanning";
+        const fraudRejection = moderationStatus === "rejected" && pendingFraudReports(current.fraudCount, current.fraudReviewedCount) > 0 && current.moderationStatus !== "scanning";
         if (!["approved", "rejected"].includes(moderationStatus) || (!contentReview && !fraudRejection)) {
           return res.status(409).json({ message: "This listing is not awaiting review" });
         }
@@ -6115,6 +6155,7 @@ Gracias!
         const [updated] = await db.update(propertyTable).set({
           moderationStatus,
           moderationReason,
+          moderationFlaggedItems: moderationStatus === "approved" ? [] : current.moderationFlaggedItems,
           moderationRevision: current.moderationRevision ?? randomUUID(),
           moderationRequestedActive: current.moderationRequestedActive ?? current.isActive,
           moderatedBy: req.user!.id,
@@ -6132,6 +6173,11 @@ Gracias!
           action: "listing_moderation_update",
           targetType: "property",
           targetId: uuid,
+          beforeState: {
+            moderationStatus: current.moderationStatus,
+            moderationReason: current.moderationReason,
+            moderationFlaggedItems: current.moderationFlaggedItems,
+          },
           afterState: {
             moderationStatus,
             moderationReason,

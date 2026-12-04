@@ -15,6 +15,10 @@ export const moderationCopy = {
     title: "Revisión de contenido", search: "Buscar por título", all: "Todos", content: "Contenido", fraud: "Reportes de fraude",
     preview: "Ver propiedad", description: "Descripción", images: "Imágenes", items: "Elementos señalados", page: "Página", previous: "Anterior", next: "Siguiente",
     approve: "Aprobar", reject: "Rechazar", total: "Resultados", reason: "Motivo de rechazo", checking: "La revisión automática ayuda a detectar contenido explícito, pero no garantiza detectar todo.",
+    dismissFraud: "Descartar reportes de fraude", dismissContent: "Descartar señal de contenido",
+    dismissed: "Reporte descartado", dismissFailed: "No se pudo descartar el reporte. Actualiza y vuelve a intentarlo.",
+    dismissInfo: "Descartar los reportes no cambia la visibilidad del inmueble ni elimina su historial.",
+    dismissContentInfo: "Descartar la señal aprueba el contenido y aplica la visibilidad elegida por el propietario.",
   },
   en: {
     scanning: "Checking content. The property is not public yet.",
@@ -26,6 +30,10 @@ export const moderationCopy = {
     title: "Content review", search: "Search by title", all: "All", content: "Content", fraud: "Fraud reports",
     preview: "View property", description: "Description", images: "Images", items: "Flagged items", page: "Page", previous: "Previous", next: "Next",
     approve: "Approve", reject: "Reject", total: "Results", reason: "Reason for rejection", checking: "Automatic checks help detect explicit content, but cannot guarantee detection.",
+    dismissFraud: "Discard fraud reports", dismissContent: "Discard content flag",
+    dismissed: "Report discarded", dismissFailed: "Could not discard the report. Refresh and try again.",
+    dismissInfo: "Discarding these reports does not change the property's visibility or delete their history.",
+    dismissContentInfo: "Discarding the content flag approves the listing and applies the owner's chosen visibility.",
   },
   fr: {
     scanning: "Vérification du contenu. Le bien n'est pas encore public.",
@@ -37,6 +45,10 @@ export const moderationCopy = {
     title: "Examen du contenu", search: "Rechercher par titre", all: "Tout", content: "Contenu", fraud: "Signalements de fraude",
     preview: "Voir le bien", description: "Description", images: "Images", items: "Éléments signalés", page: "Page", previous: "Précédent", next: "Suivant",
     approve: "Approuver", reject: "Refuser", total: "Résultats", reason: "Motif du refus", checking: "Les contrôles automatiques aident à détecter les contenus explicites, sans garantie.",
+    dismissFraud: "Écarter les signalements de fraude", dismissContent: "Écarter le signalement de contenu",
+    dismissed: "Signalement écarté", dismissFailed: "Impossible d'écarter le signalement. Actualisez et réessayez.",
+    dismissInfo: "Écarter ces signalements ne modifie pas la visibilité du bien et ne supprime pas leur historique.",
+    dismissContentInfo: "Écarter le signalement de contenu approuve l'annonce et applique la visibilité choisie par le propriétaire.",
   },
   it: {
     scanning: "Verifica del contenuto. L'immobile non è ancora pubblico.",
@@ -48,6 +60,10 @@ export const moderationCopy = {
     title: "Revisione contenuti", search: "Cerca per titolo", all: "Tutti", content: "Contenuti", fraud: "Segnalazioni di frode",
     preview: "Vedi immobile", description: "Descrizione", images: "Immagini", items: "Elementi segnalati", page: "Pagina", previous: "Precedente", next: "Successivo",
     approve: "Approva", reject: "Rifiuta", total: "Risultati", reason: "Motivo del rifiuto", checking: "I controlli automatici aiutano a rilevare contenuti espliciti, ma non lo garantiscono.",
+    dismissFraud: "Ignora segnalazioni di frode", dismissContent: "Ignora segnalazione contenuto",
+    dismissed: "Segnalazione ignorata", dismissFailed: "Impossibile ignorare la segnalazione. Aggiorna e riprova.",
+    dismissInfo: "Ignorare queste segnalazioni non cambia la visibilità dell'immobile e non elimina la cronologia.",
+    dismissContentInfo: "Ignorare la segnalazione approva l'annuncio e applica la visibilità scelta dal proprietario.",
   },
 } as const;
 

@@ -4802,7 +4802,7 @@ export class DatabaseStorage implements IStorage {
       db
         .select({ count: count() })
         .from(properties)
-        .where(and(eq(properties.isDraft, false), or(sql`${properties.fraudCount} > 0`, and(isNotNull(properties.moderationRevision), eq(properties.moderationStatus, "flagged"))))),
+        .where(and(eq(properties.isDraft, false), or(sql`${properties.fraudCount} > ${properties.fraudReviewedCount}`, and(isNotNull(properties.moderationRevision), eq(properties.moderationStatus, "flagged"))))),
     ]);
 
     const totalAgents = Number(agentTotals?.count || 0);
