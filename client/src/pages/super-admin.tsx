@@ -9,10 +9,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Loader2, ShieldCheck, Users, Home, Search } from "lucide-react";
+import { Loader2, ShieldCheck, Users, Home, Search, Plus } from "lucide-react";
 import { SectionVisibilityManager } from "@/components/SectionVisibilityManager";
 
 type DashboardStats = {
@@ -167,7 +168,7 @@ async function fetchJson<T>(url: string): Promise<T> {
 }
 
 export default function SuperAdminPage() {
-  const { user } = useUser();
+  const { user, isLoading } = useUser();
   const { language, t } = useLanguage();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -185,6 +186,7 @@ export default function SuperAdminPage() {
   const [globalSearchQuery, setGlobalSearchQuery] = useState("");
   const [globalSearchEntity, setGlobalSearchEntity] = useState("all");
   const [provisionKind, setProvisionKind] = useState<"agency" | "agent" | "network">("agency");
+  const [provisionOpen, setProvisionOpen] = useState(false);
   const [provisionForm, setProvisionForm] = useState({
     email: "",
     name: "",
@@ -194,9 +196,10 @@ export default function SuperAdminPage() {
     city: "Barcelona",
     language: "es",
   });
-  const [lastProvisionedAgentId, setLastProvisionedAgentId] = useState<number | null>(null);
+  const [lastProvisioned, setLastProvisioned] = useState<{ agentId: number; language: string; emailSent: boolean } | null>(null);
 
   useEffect(() => {
+    if (isLoading) return;
     if (!user) {
       navigate("/iniciar-sesion");
       return;
@@ -209,7 +212,7 @@ export default function SuperAdminPage() {
       });
       navigate("/");
     }
-  }, [user, navigate, t, toast]);
+  }, [user, isLoading, navigate, t, toast]);
 
   const dashboardQuery = useQuery<DashboardStats>({
     queryKey: ["/api/super-admin/dashboard"],
@@ -345,15 +348,18 @@ export default function SuperAdminPage() {
   });
 
   const provisionMutation = useMutation({
-    mutationFn: async () => apiRequest("POST", "/api/super-admin/provision", {
-      kind: provisionKind,
-      ...provisionForm,
-    }),
-    onSuccess: (result) => {
-      setLastProvisionedAgentId(result.agentId);
+    mutationFn: async (data: typeof provisionForm & { kind: typeof provisionKind }) =>
+      apiRequest("POST", "/api/super-admin/provision", data),
+    onSuccess: (result, submitted) => {
+      setLastProvisioned({ agentId: result.agentId, language: submitted.language, emailSent: result.welcomeEmailSent === true });
+      setProvisionOpen(false);
       queryClient.invalidateQueries({ queryKey: [usersApiUrl] });
       queryClient.invalidateQueries({ queryKey: [agenciesApiUrl] });
-      toast({ title: t("superAdmin.toasts.provisioned") });
+      queryClient.invalidateQueries({ queryKey: ["/api/super-admin/dashboard"] });
+      toast({
+        title: t(result.welcomeEmailSent === true ? "superAdmin.toasts.provisioned" : "superAdmin.toasts.provisionedEmailFailed"),
+        variant: result.welcomeEmailSent === true ? "default" : "destructive",
+      });
     },
     onError: (error: any) => toast({
       title: t("superAdmin.toasts.error"),
@@ -364,17 +370,20 @@ export default function SuperAdminPage() {
 
   const resendWelcomeMutation = useMutation({
     mutationFn: async () => {
-      if (!lastProvisionedAgentId) throw new Error("No provisioned user selected");
-      return apiRequest("POST", `/api/super-admin/provision/${lastProvisionedAgentId}/resend-welcome`, {
-        language: provisionForm.language,
+      if (!lastProvisioned) throw new Error("No provisioned user selected");
+      return apiRequest("POST", `/api/super-admin/provision/${lastProvisioned.agentId}/resend-welcome`, {
+        language: lastProvisioned.language,
       });
     },
-    onSuccess: (result) => toast({
-      title: result.welcomeEmailSent
-        ? t("superAdmin.toasts.welcomeResent")
-        : t("superAdmin.toasts.welcomeFailed"),
-      variant: result.welcomeEmailSent ? "default" : "destructive",
-    }),
+    onSuccess: (result) => {
+      setLastProvisioned((previous) => previous ? { ...previous, emailSent: result.welcomeEmailSent === true } : previous);
+      toast({
+        title: result.welcomeEmailSent === true
+          ? t("superAdmin.toasts.welcomeResent")
+          : t("superAdmin.toasts.welcomeFailed"),
+        variant: result.welcomeEmailSent === true ? "default" : "destructive",
+      });
+    },
     onError: (error: any) => toast({
       title: t("superAdmin.toasts.error"),
       description: error.message,
@@ -501,10 +510,9 @@ export default function SuperAdminPage() {
         </Card>
 
         <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList className="grid w-full grid-cols-7">
+          <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
             <TabsTrigger value="overview">{t("superAdmin.tabs.overview")}</TabsTrigger>
-            <TabsTrigger value="provisioning">{t("superAdmin.tabs.provisioning")}</TabsTrigger>
-            <TabsTrigger value="users">{t("superAdmin.tabs.users")}</TabsTrigger>
+            <TabsTrigger value="access">{t("superAdmin.tabs.accessManagement")}</TabsTrigger>
             <TabsTrigger value="roles">{t("superAdmin.tabs.roles")}</TabsTrigger>
             <TabsTrigger value="listings">{t("superAdmin.tabs.listings")}</TabsTrigger>
             <TabsTrigger value="moderation">{t("superAdmin.tabs.moderation")}</TabsTrigger>
@@ -513,67 +521,6 @@ export default function SuperAdminPage() {
 
           <TabsContent value="visibility" className="space-y-4">
             <SectionVisibilityManager />
-          </TabsContent>
-
-          <TabsContent value="provisioning" className="space-y-4">
-            <Card>
-              <CardHeader>
-                <CardTitle>{t("superAdmin.provisioning.title")}</CardTitle>
-                <p className="text-sm text-muted-foreground">{t("superAdmin.provisioning.description")}</p>
-              </CardHeader>
-              <CardContent>
-                <form
-                  className="grid grid-cols-1 md:grid-cols-2 gap-4"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    provisionMutation.mutate();
-                  }}
-                >
-                  <Select value={provisionKind} onValueChange={(value) => {
-                    const kind = value as typeof provisionKind;
-                    setProvisionKind(kind);
-                  }}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="agency">{t("superAdmin.provisioning.agency")}</SelectItem>
-                      <SelectItem value="agent">{t("superAdmin.provisioning.agent")}</SelectItem>
-                      <SelectItem value="network">{t("superAdmin.provisioning.network")}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Input placeholder={t("superAdmin.provisioning.email")} type="email" required value={provisionForm.email} onChange={(e) => setProvisionForm({ ...provisionForm, email: e.target.value })} />
-                  <Input placeholder={t("superAdmin.provisioning.name")} required value={provisionForm.name} onChange={(e) => setProvisionForm({ ...provisionForm, name: e.target.value })} />
-                  <Input placeholder={t("superAdmin.provisioning.surname")} required value={provisionForm.surname} onChange={(e) => setProvisionForm({ ...provisionForm, surname: e.target.value })} />
-                  {provisionKind === "agency" && (
-                    <>
-                      <Input placeholder={t("superAdmin.provisioning.agencyName")} required value={provisionForm.agencyName} onChange={(e) => setProvisionForm({ ...provisionForm, agencyName: e.target.value })} />
-                      <Input placeholder={t("superAdmin.provisioning.city")} required value={provisionForm.city} onChange={(e) => setProvisionForm({ ...provisionForm, city: e.target.value })} />
-                    </>
-                  )}
-                  {provisionKind === "network" && (
-                    <Input placeholder={t("superAdmin.provisioning.networkName")} required value={provisionForm.networkName} onChange={(e) => setProvisionForm({ ...provisionForm, networkName: e.target.value })} />
-                  )}
-                  <Select value={provisionForm.language} onValueChange={(language) => setProvisionForm({ ...provisionForm, language })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="es">Español</SelectItem>
-                      <SelectItem value="en">English</SelectItem>
-                      <SelectItem value="fr">Français</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Button type="submit" disabled={provisionMutation.isPending} className="md:col-span-2">
-                    {provisionMutation.isPending ? t("superAdmin.loading") : t("superAdmin.provisioning.submit")}
-                  </Button>
-                </form>
-                {lastProvisionedAgentId && (
-                  <div className="mt-4 flex items-center justify-between rounded border p-3 text-sm">
-                    <span>{t("superAdmin.provisioning.lastCreated")} #{lastProvisionedAgentId}</span>
-                    <Button type="button" variant="outline" size="sm" onClick={() => resendWelcomeMutation.mutate()} disabled={resendWelcomeMutation.isPending}>
-                      {t("superAdmin.provisioning.resend")}
-                    </Button>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
           </TabsContent>
 
           <TabsContent value="overview" className="space-y-4">
@@ -657,12 +604,70 @@ export default function SuperAdminPage() {
             </Card>
           </TabsContent>
 
-          <TabsContent value="users" className="space-y-4">
+          <TabsContent value="access" className="space-y-4">
             <Card>
-              <CardHeader>
+              <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
                 <CardTitle>{t("superAdmin.users.title")}</CardTitle>
+                <Dialog open={provisionOpen} onOpenChange={setProvisionOpen}>
+                  <DialogTrigger asChild>
+                    <Button><Plus className="mr-2 h-4 w-4" />{t("superAdmin.provisioning.title")}</Button>
+                  </DialogTrigger>
+                  <DialogContent className="max-h-[90vh] overflow-y-auto">
+                    <DialogHeader>
+                      <DialogTitle>{t("superAdmin.provisioning.title")}</DialogTitle>
+                      <DialogDescription>{t("superAdmin.provisioning.description")}</DialogDescription>
+                    </DialogHeader>
+                    <form className="grid grid-cols-1 gap-4 sm:grid-cols-2" onSubmit={(event) => {
+                      event.preventDefault();
+                      provisionMutation.mutate({ kind: provisionKind, ...provisionForm });
+                    }}>
+                      <Select value={provisionKind} onValueChange={(value) => setProvisionKind(value as typeof provisionKind)}>
+                        <SelectTrigger aria-label={t("superAdmin.provisioning.kind")}><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="agency">{t("superAdmin.provisioning.agency")}</SelectItem>
+                          <SelectItem value="agent">{t("superAdmin.provisioning.agent")}</SelectItem>
+                          <SelectItem value="network">{t("superAdmin.provisioning.network")}</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Input aria-label={t("superAdmin.provisioning.email")} placeholder={t("superAdmin.provisioning.email")} type="email" required value={provisionForm.email} onChange={(e) => setProvisionForm({ ...provisionForm, email: e.target.value })} />
+                      <Input aria-label={t("superAdmin.provisioning.name")} placeholder={t("superAdmin.provisioning.name")} required value={provisionForm.name} onChange={(e) => setProvisionForm({ ...provisionForm, name: e.target.value })} />
+                      <Input aria-label={t("superAdmin.provisioning.surname")} placeholder={t("superAdmin.provisioning.surname")} required value={provisionForm.surname} onChange={(e) => setProvisionForm({ ...provisionForm, surname: e.target.value })} />
+                      {provisionKind === "agency" && (
+                        <>
+                          <Input aria-label={t("superAdmin.provisioning.agencyName")} placeholder={t("superAdmin.provisioning.agencyName")} required value={provisionForm.agencyName} onChange={(e) => setProvisionForm({ ...provisionForm, agencyName: e.target.value })} />
+                          <Input aria-label={t("superAdmin.provisioning.city")} placeholder={t("superAdmin.provisioning.city")} required value={provisionForm.city} onChange={(e) => setProvisionForm({ ...provisionForm, city: e.target.value })} />
+                        </>
+                      )}
+                      {provisionKind === "network" && (
+                        <Input aria-label={t("superAdmin.provisioning.networkName")} placeholder={t("superAdmin.provisioning.networkName")} required value={provisionForm.networkName} onChange={(e) => setProvisionForm({ ...provisionForm, networkName: e.target.value })} />
+                      )}
+                      <Select value={provisionForm.language} onValueChange={(language) => setProvisionForm({ ...provisionForm, language })}>
+                        <SelectTrigger aria-label={t("superAdmin.provisioning.language")}><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="es">Español</SelectItem>
+                          <SelectItem value="en">English</SelectItem>
+                          <SelectItem value="fr">Français</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Button type="submit" disabled={provisionMutation.isPending} className="sm:col-span-2">
+                        {provisionMutation.isPending ? t("superAdmin.loading") : t("superAdmin.provisioning.submit")}
+                      </Button>
+                    </form>
+                  </DialogContent>
+                </Dialog>
               </CardHeader>
               <CardContent className="space-y-3">
+                {lastProvisioned && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded border p-3 text-sm" role="status">
+                    <span>
+                      {t("superAdmin.provisioning.lastCreated")} #{lastProvisioned.agentId}
+                      {" · "}{t(lastProvisioned.emailSent ? "superAdmin.provisioning.emailSent" : "superAdmin.toasts.welcomeFailed")}
+                    </span>
+                    <Button type="button" variant="outline" size="sm" onClick={() => resendWelcomeMutation.mutate()} disabled={resendWelcomeMutation.isPending}>
+                      {t("superAdmin.provisioning.resend")}
+                    </Button>
+                  </div>
+                )}
                 <QueryState
                   isLoading={usersQueryResult.isLoading}
                   isError={usersQueryResult.isError}
