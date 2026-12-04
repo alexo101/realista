@@ -227,7 +227,7 @@ export interface IStorage {
   getProperty(uuid: string): Promise<Property | undefined>;
   getPropertyByUuid(uuid: string): Promise<Property | undefined>;
   getPropertyBySlug(slug: string): Promise<Property | undefined>;
-  getMostViewedProperties(limit?: number): Promise<Property[]>;
+  getMostViewedProperties(limit?: number, operationType?: string): Promise<Property[]>;
   getPropertiesByAgent(agentId: number): Promise<Property[]>;
   getPropertyByClientId(clientId: number): Promise<Property | undefined>;
   getAllPropertiesByAgent(agentId: number, limit?: number, offset?: number): Promise<Property[]>;
@@ -2167,14 +2167,6 @@ export class DatabaseStorage implements IStorage {
     operationType?: string
   ): Promise<Property[]> {
     try {
-      // Check cache first to improve performance
-      const cacheKey = `most_viewed_properties_${limit}_${operationType || 'all'}`;
-      const cached = cache.get<Property[]>(cacheKey);
-      if (cached) {
-        debugLog(`Returning cached most viewed properties for ${operationType || 'all'}`);
-        return cached;
-      }
-
       debugLog(`Database query for most viewed properties: ${operationType || 'all'}`);
       
       // Construir la consulta base con campos específicos para mejor rendimiento
@@ -2233,9 +2225,6 @@ export class DatabaseStorage implements IStorage {
         features: this.parseArrayField(property.features),
       }));
 
-      // Cache results for 5 minutes to dramatically improve loading performance
-      cache.set(cacheKey, processedResults, 300);
-      
       return processedResults;
     } catch (error) {
       console.error('Error al obtener propiedades más vistas:', error);
@@ -2329,6 +2318,12 @@ export class DatabaseStorage implements IStorage {
       isActive: properties.isActive,
       isDraft: properties.isDraft, // For form routing decision
       fraudCount: properties.fraudCount, // For fraud reporting
+      moderationStatus: properties.moderationStatus,
+      moderationRevision: properties.moderationRevision,
+      moderationRequestedActive: properties.moderationRequestedActive,
+      moderationFlaggedItems: properties.moderationFlaggedItems,
+      moderatedBy: properties.moderatedBy,
+      moderationReason: properties.moderationReason,
       createdAt: properties.createdAt,
       title: properties.title,
       imageUrls: properties.imageUrls, // Cloud storage URLs for images
@@ -2440,14 +2435,6 @@ export class DatabaseStorage implements IStorage {
   }
 
   async searchProperties(filters: any): Promise<Property[]> {
-    // Check cache first for tab switching optimization
-    const cacheKey = `search_properties_${JSON.stringify(filters)}`;
-    const cached = cache.get<Property[]>(cacheKey);
-    if (cached) {
-      debugLog("Returning cached property search results for filters:", filters);
-      return cached;
-    }
-
     debugLog("Database query for property search filters:", filters);
 
     // Collect all WHERE conditions
@@ -2627,9 +2614,6 @@ export class DatabaseStorage implements IStorage {
       ...property,
       imageUrls: property.imageUrls ?? [],
     }));
-    
-    // Cache the results for 5 minutes for fast tab switching
-    cache.set(cacheKey, compatibleResult, 300);
     
     return compatibleResult;
   }
@@ -3749,7 +3733,7 @@ export class DatabaseStorage implements IStorage {
       })
       .from(clientFavoriteProperties)
       .innerJoin(properties, eq(clientFavoriteProperties.propertyUuid, properties.uuid))
-      .where(eq(clientFavoriteProperties.clientId, clientId));
+      .where(and(eq(clientFavoriteProperties.clientId, clientId), or(isNull(properties.moderationRevision), eq(properties.isActive, true))));
 
     return favorites;
   }
@@ -4814,11 +4798,11 @@ export class DatabaseStorage implements IStorage {
       db
         .select({ count: count() })
         .from(properties)
-        .where(and(eq(properties.isDraft, false), eq(properties.moderationStatus, "pending"))),
+        .where(and(eq(properties.isDraft, false), isNotNull(properties.moderationRevision), inArray(properties.moderationStatus, ["flagged", "scan_error"]))),
       db
         .select({ count: count() })
         .from(properties)
-        .where(and(eq(properties.isDraft, false), sql`${properties.fraudCount} > 0`)),
+        .where(and(eq(properties.isDraft, false), or(sql`${properties.fraudCount} > 0`, and(isNotNull(properties.moderationRevision), eq(properties.moderationStatus, "flagged"))))),
     ]);
 
     const totalAgents = Number(agentTotals?.count || 0);

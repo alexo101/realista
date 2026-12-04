@@ -6,3 +6,4 @@
 - [Free professional platform](free-professional-platform.md) — agents and agencies claim profiles and register free; remove payment tiers, network billing, and test billing records.
 - [Headless browser targets](headless-browser-targets.md) — Chrome debugging can list extension pages before the application page.
 - [Property moderation policy](property-moderation-policy.md) — automatically scan listings; hold flagged properties for review and tell the agent.
+- [Property screening service](property-screening-service.md) — the current AI integration does not support the dedicated moderation endpoint.

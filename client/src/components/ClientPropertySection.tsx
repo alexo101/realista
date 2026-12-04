@@ -4,6 +4,7 @@ import { useLanguage } from "@/contexts/language-context";
 import { PropertyFormMultiStep } from "@/components/PropertyFormMultiStep";
 import { PropertyForm } from "@/components/PropertyForm";
 import type { Property } from "@shared/schema";
+import { PropertyModerationNotice } from "@/components/PropertyModerationNotice";
 
 export function ClientPropertySection() {
   const { t } = useLanguage();
@@ -35,6 +36,7 @@ export function ClientPropertySection() {
         </p>
       </div>
 
+      {listing && <PropertyModerationNotice property={listing} />}
       {!listing || listing.isDraft ? (
         <PropertyFormMultiStep
           ownerMode
@@ -56,7 +58,7 @@ export function ClientPropertySection() {
             refresh();
           }}
           initialData={{
-            isActive: listing.isActive,
+            isActive: listing.moderationRequestedActive ?? listing.isActive,
             title: listing.title,
             description: listing.description,
             price: listing.price,

@@ -32,6 +32,7 @@ import { AddressValidator } from "./AddressValidator";
 import { useToast } from "@/hooks/use-toast";
 import { useUser } from "@/contexts/user-context";
 import { useLanguage } from "@/contexts/language-context";
+import { moderationCopy } from "@/components/PropertyModerationNotice";
 import { ALL_CITIES } from "@/utils/neighborhoods";
 import { PROPERTY_FEATURES } from "@/utils/property-features";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -522,10 +523,14 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
     };
 
     try {
-      await savePropertyMutation.mutateAsync(finalData);
+      const result = await savePropertyMutation.mutateAsync(finalData);
+      const message = result.moderationStatus === "flagged" || result.moderationStatus === "scan_error"
+        ? moderationCopy[language][result.moderationStatus as "flagged" | "scan_error"]
+        : t("propertyForm.toast.published_desc");
       toast({
-        title: t("propertyForm.toast.published"),
-        description: t("propertyForm.toast.published_desc"),
+        title: result.moderationStatus === "flagged" || result.moderationStatus === "scan_error"
+          ? moderationCopy[language].title : t("propertyForm.toast.published"),
+        description: message,
       });
       onClose();
     } catch (error) {

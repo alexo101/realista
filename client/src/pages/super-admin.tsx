@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, ShieldCheck, Users, Home, Search, Plus } from "lucide-react";
 import { SectionVisibilityManager } from "@/components/SectionVisibilityManager";
+import { moderationCopy } from "@/components/PropertyModerationNotice";
 
 type DashboardStats = {
   totalUsers: number;
@@ -45,7 +46,11 @@ type UsersResponse = {
 type Listing = {
   uuid: string;
   title: string;
-  moderationStatus: "pending" | "approved" | "rejected";
+  moderationStatus: string;
+  moderationRevision: string | null;
+  moderationFlaggedItems: string[] | null;
+  description: string;
+  imageUrls: string[] | null;
   operationType: string;
   city: string | null;
   agencyName?: string | null;
@@ -54,14 +59,11 @@ type Listing = {
   createdAt: string;
 };
 
-type ListingsResponse = {
+type ModerationQueueResponse = {
   items: Listing[];
   total: number;
-};
-
-type ModerationQueueResponse = {
-  pending: Listing[];
-  flagged: Listing[];
+  page: number;
+  pageSize: number;
 };
 
 type SearchResponse = {
@@ -95,19 +97,6 @@ const ROLE_TRANSLATION_KEYS: Record<string, string> = {
 const STATUS_TRANSLATION_KEYS: Record<string, string> = {
   active: "superAdmin.status.active",
   inactive: "superAdmin.status.inactive",
-};
-
-const MODERATION_STATUS_TRANSLATION_KEYS: Record<string, string> = {
-  pending: "superAdmin.moderationStatus.pending",
-  approved: "superAdmin.moderationStatus.approved",
-  rejected: "superAdmin.moderationStatus.rejected",
-};
-
-const OPERATION_TRANSLATION_KEYS: Record<string, string> = {
-  venta: "superAdmin.operation.sale",
-  sale: "superAdmin.operation.sale",
-  alquiler: "superAdmin.operation.rent",
-  rent: "superAdmin.operation.rent",
 };
 
 const MODULE_TRANSLATION_KEYS: Record<string, string> = {
@@ -178,10 +167,12 @@ export default function SuperAdminPage() {
   const [usersQuery, setUsersQuery] = useState("");
   const [usersRoleFilter, setUsersRoleFilter] = useState("all");
   const [usersStatusFilter, setUsersStatusFilter] = useState("all");
-  const [listingsQuery, setListingsQuery] = useState("");
-  const [listingsStatusFilter, setListingsStatusFilter] = useState("all");
-  const [listingsOperationFilter, setListingsOperationFilter] = useState("all");
-  const [listingsLocationFilter, setListingsLocationFilter] = useState("");
+  const [moderationSearch, setModerationSearch] = useState("");
+  const [moderationFilter, setModerationFilter] = useState("all");
+  const [moderationPage, setModerationPage] = useState(1);
+  const [reviewing, setReviewing] = useState<Listing | null>(null);
+  const [reviewReason, setReviewReason] = useState("");
+  const copy = moderationCopy[language];
   const [agenciesQuery, setAgenciesQuery] = useState("");
   const [globalSearchQuery, setGlobalSearchQuery] = useState("");
   const [globalSearchEntity, setGlobalSearchEntity] = useState("all");
@@ -236,26 +227,12 @@ export default function SuperAdminPage() {
     enabled: user?.agentType === "super_admin",
   });
 
-  const listingsApiUrl = useMemo(() => {
-    const params = new URLSearchParams();
-    if (listingsQuery.trim()) params.set("query", listingsQuery.trim());
-    if (listingsStatusFilter !== "all") params.set("moderationStatus", listingsStatusFilter);
-    if (listingsOperationFilter !== "all") params.set("operationType", listingsOperationFilter);
-    if (listingsLocationFilter.trim()) params.set("location", listingsLocationFilter.trim());
-    params.set("page", "1");
-    params.set("pageSize", "50");
-    return `/api/super-admin/listings?${params.toString()}`;
-  }, [listingsQuery, listingsStatusFilter, listingsOperationFilter, listingsLocationFilter]);
-
-  const listingsQueryResult = useQuery<ListingsResponse>({
-    queryKey: [listingsApiUrl],
-    queryFn: () => fetchJson(listingsApiUrl),
-    enabled: user?.agentType === "super_admin",
-  });
-
+  const moderationUrl = `/api/super-admin/moderation/queue?${new URLSearchParams({
+    query: moderationSearch, filter: moderationFilter, page: String(moderationPage),
+  })}`;
   const moderationQueueQuery = useQuery<ModerationQueueResponse>({
-    queryKey: ["/api/super-admin/moderation/queue"],
-    queryFn: () => fetchJson("/api/super-admin/moderation/queue"),
+    queryKey: [moderationUrl],
+    queryFn: () => fetchJson(moderationUrl),
     enabled: user?.agentType === "super_admin",
   });
 
@@ -330,11 +307,11 @@ export default function SuperAdminPage() {
   });
 
   const moderationMutation = useMutation({
-    mutationFn: async (payload: { uuid: string; moderationStatus: "pending" | "approved" | "rejected"; moderationReason?: string }) =>
+    mutationFn: async (payload: { uuid: string; moderationStatus: "pending" | "approved" | "rejected"; moderationReason?: string; moderationRevision?: string | null }) =>
       apiRequest("PATCH", `/api/super-admin/listings/${payload.uuid}/moderation`, payload),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [listingsApiUrl] });
-      queryClient.invalidateQueries({ queryKey: ["/api/super-admin/moderation/queue"] });
+      queryClient.invalidateQueries({ queryKey: [moderationUrl] });
+      setReviewing(null);
       queryClient.invalidateQueries({ queryKey: ["/api/super-admin/dashboard"] });
       toast({ title: t("superAdmin.toasts.moderationUpdated") });
     },
@@ -514,7 +491,6 @@ export default function SuperAdminPage() {
             <TabsTrigger value="overview">{t("superAdmin.tabs.overview")}</TabsTrigger>
             <TabsTrigger value="access">{t("superAdmin.tabs.accessManagement")}</TabsTrigger>
             <TabsTrigger value="roles">{t("superAdmin.tabs.roles")}</TabsTrigger>
-            <TabsTrigger value="listings">{t("superAdmin.tabs.listings")}</TabsTrigger>
             <TabsTrigger value="moderation">{t("superAdmin.tabs.moderation")}</TabsTrigger>
             <TabsTrigger value="visibility" data-testid="tab-visibility">{t("superAdmin.tabs.visibility")}</TabsTrigger>
           </TabsList>
@@ -834,209 +810,64 @@ export default function SuperAdminPage() {
             </Card>
           </TabsContent>
 
-          <TabsContent value="listings" className="space-y-4">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Home className="h-5 w-5" />
-                  {t("superAdmin.listings.title")}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <QueryState
-                  isLoading={listingsQueryResult.isLoading}
-                  isError={listingsQueryResult.isError}
-                  t={t}
-                />
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                  <Input
-                    placeholder={t("superAdmin.listings.searchPlaceholder")}
-                    value={listingsQuery}
-                    onChange={(e) => setListingsQuery(e.target.value)}
-                  />
-                  <Select value={listingsStatusFilter} onValueChange={setListingsStatusFilter}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">{t("superAdmin.listings.statusFilter")}</SelectItem>
-                      <SelectItem value="pending">{t("superAdmin.moderationStatus.pending")}</SelectItem>
-                      <SelectItem value="approved">{t("superAdmin.moderationStatus.approved")}</SelectItem>
-                      <SelectItem value="rejected">{t("superAdmin.moderationStatus.rejected")}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Select value={listingsOperationFilter} onValueChange={setListingsOperationFilter}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">{t("superAdmin.listings.operationFilter")}</SelectItem>
-                      <SelectItem value="Venta">{t("superAdmin.operation.sale")}</SelectItem>
-                      <SelectItem value="Alquiler">{t("superAdmin.operation.rent")}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Input
-                    placeholder={t("superAdmin.listings.locationPlaceholder")}
-                    value={listingsLocationFilter}
-                    onChange={(e) => setListingsLocationFilter(e.target.value)}
-                  />
-                </div>
-
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t("superAdmin.table.title")}</TableHead>
-                      <TableHead>{t("superAdmin.table.moderationStatus")}</TableHead>
-                      <TableHead>{t("superAdmin.table.operation")}</TableHead>
-                      <TableHead>{t("superAdmin.table.agentAgency")}</TableHead>
-                      <TableHead>{t("superAdmin.table.fraud")}</TableHead>
-                      <TableHead className="text-right">{t("superAdmin.table.actions")}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {(listingsQueryResult.data?.items || []).length === 0 &&
-                      !listingsQueryResult.isLoading &&
-                      !listingsQueryResult.isError ? (
-                      <TableRow>
-                        <TableCell colSpan={6} className="text-center text-muted-foreground">
-                          {t("superAdmin.empty")}
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      (listingsQueryResult.data?.items || []).map((listing) => (
-                        <TableRow key={listing.uuid}>
-                          <TableCell>{listing.title}</TableCell>
-                          <TableCell>
-                            <Badge variant="outline">
-                              {translateKnownValue(
-                                t,
-                                MODERATION_STATUS_TRANSLATION_KEYS,
-                                listing.moderationStatus,
-                              )}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>
-                            {translateKnownValue(t, OPERATION_TRANSLATION_KEYS, listing.operationType)}
-                          </TableCell>
-                          <TableCell>{listing.agentName || "-"} / {listing.agencyName || "-"}</TableCell>
-                          <TableCell>{listing.fraudCount}</TableCell>
-                          <TableCell className="text-right space-x-2">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                moderationMutation.mutate({
-                                  uuid: listing.uuid,
-                                  moderationStatus: "approved",
-                                })
-                              }
-                            >
-                              {t("superAdmin.listings.approve")}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="destructive"
-                              onClick={() =>
-                                moderationMutation.mutate({
-                                  uuid: listing.uuid,
-                                  moderationStatus: "rejected",
-                                })
-                              }
-                            >
-                              {t("superAdmin.listings.reject")}
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </CardContent>
-            </Card>
-          </TabsContent>
-
           <TabsContent value="moderation" className="space-y-4">
+            <p className="text-sm text-muted-foreground">{copy.checking}</p>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <Input placeholder={copy.search} value={moderationSearch} onChange={e => { setModerationSearch(e.target.value); setModerationPage(1); }} />
+              <Select value={moderationFilter} onValueChange={value => { setModerationFilter(value); setModerationPage(1); }}>
+                <SelectTrigger className="sm:w-56"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{copy.all}</SelectItem>
+                  <SelectItem value="content">{copy.content}</SelectItem>
+                  <SelectItem value="fraud">{copy.fraud}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
             <QueryState
               isLoading={moderationQueueQuery.isLoading}
               isError={moderationQueueQuery.isError}
               t={t}
             />
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <Card>
-                <CardHeader>
-                  <CardTitle>
-                    {t("superAdmin.moderation.pending")} ({moderationQueueQuery.data?.pending.length || 0})
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  {(moderationQueueQuery.data?.pending || []).length === 0 &&
-                  !moderationQueueQuery.isLoading &&
-                  !moderationQueueQuery.isError ? (
-                    <p className="text-sm text-muted-foreground">{t("superAdmin.empty")}</p>
-                  ) : (
-                    (moderationQueueQuery.data?.pending || []).slice(0, 10).map((listing) => (
-                      <div key={listing.uuid} className="flex items-center justify-between border rounded-md p-2">
-                        <div>
-                          <p className="font-medium text-sm">{listing.title}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {listing.city || t("superAdmin.search.noCity")}
-                          </p>
-                        </div>
-                        <Button
-                          size="sm"
-                          onClick={() =>
-                            moderationMutation.mutate({
-                              uuid: listing.uuid,
-                              moderationStatus: "approved",
-                            })
-                          }
-                        >
-                          {t("superAdmin.listings.approve")}
-                        </Button>
-                      </div>
-                    ))
-                  )}
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle>
-                    {t("superAdmin.moderation.flagged")} ({moderationQueueQuery.data?.flagged.length || 0})
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  {(moderationQueueQuery.data?.flagged || []).length === 0 &&
-                  !moderationQueueQuery.isLoading &&
-                  !moderationQueueQuery.isError ? (
-                    <p className="text-sm text-muted-foreground">{t("superAdmin.empty")}</p>
-                  ) : (
-                    (moderationQueueQuery.data?.flagged || []).slice(0, 10).map((listing) => (
-                      <div key={listing.uuid} className="flex items-center justify-between border rounded-md p-2">
-                        <div>
-                          <p className="font-medium text-sm">{listing.title}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {t("superAdmin.moderation.fraud")}: {listing.fraudCount}
-                          </p>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          onClick={() =>
-                            moderationMutation.mutate({
-                              uuid: listing.uuid,
-                              moderationStatus: "rejected",
-                            })
-                          }
-                        >
-                          {t("superAdmin.listings.reject")}
-                        </Button>
-                      </div>
-                    ))
-                  )}
-                </CardContent>
-              </Card>
-            </div>
+            <Card><CardHeader><CardTitle>{copy.title} · {copy.total}: {moderationQueueQuery.data?.total ?? 0}</CardTitle></CardHeader>
+              <CardContent className="space-y-2">
+                {(moderationQueueQuery.data?.items || []).map(listing => (
+                  <div key={listing.uuid} className="flex flex-wrap items-center justify-between gap-2 border rounded-md p-3">
+                    <div><p className="font-medium">{listing.title}</p>
+                      <p className="text-sm text-muted-foreground">
+                        {listing.moderationRevision && ["flagged", "scan_error", "rejected"].includes(listing.moderationStatus)
+                          ? copy[listing.moderationStatus as "flagged" | "scan_error" | "rejected"] : ""}
+                        {listing.fraudCount > 0 ? ` · ${copy.fraud}: ${listing.fraudCount}` : ""}
+                      </p>
+                    </div>
+                    <Button size="sm" variant="outline" onClick={() => { setReviewing(listing); setReviewReason(""); }}>{copy.preview}</Button>
+                  </div>
+                ))}
+                {moderationQueueQuery.data?.total === 0 && <p className="text-sm text-muted-foreground">{t("superAdmin.empty")}</p>}
+                <div className="flex items-center justify-between gap-2 pt-2">
+                  <Button variant="outline" size="sm" disabled={moderationPage <= 1} onClick={() => setModerationPage(p => p - 1)}>{copy.previous}</Button>
+                  <span className="text-sm">{copy.page} {moderationPage}</span>
+                  <Button variant="outline" size="sm" disabled={moderationPage * 20 >= (moderationQueueQuery.data?.total || 0)} onClick={() => setModerationPage(p => p + 1)}>{copy.next}</Button>
+                </div>
+              </CardContent>
+            </Card>
+            <Dialog open={!!reviewing} onOpenChange={open => { if (!open) setReviewing(null); }}>
+              <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+                <DialogHeader><DialogTitle>{reviewing?.title}</DialogTitle><DialogDescription>{copy.title}</DialogDescription></DialogHeader>
+                {reviewing && <>
+                  <p className="font-medium">{copy.description}</p><p className="whitespace-pre-wrap">{reviewing.description}</p>
+                  <p className="font-medium">{copy.items}: {(reviewing.moderationFlaggedItems || []).join(", ") || "—"}</p>
+                  <p className="font-medium">{copy.fraud}: {reviewing.fraudCount}</p>
+                  <p className="font-medium">{copy.images}</p>
+                  <div className="grid grid-cols-2 gap-2">{(reviewing.imageUrls || []).map((image, index) => <img className="w-full rounded object-cover" src={image} key={`${image}-${index}`} alt={`${copy.images} ${index + 1}`} />)}</div>
+                  <Input placeholder={copy.reason} value={reviewReason} onChange={e => setReviewReason(e.target.value)} />
+                  <div className="flex flex-wrap gap-2">
+                    {reviewing.moderationRevision && ["flagged", "scan_error", "rejected"].includes(reviewing.moderationStatus) &&
+                      <Button disabled={moderationMutation.isPending} onClick={() => moderationMutation.mutate({uuid: reviewing.uuid, moderationStatus: "approved", moderationRevision: reviewing.moderationRevision})}>{copy.approve}</Button>}
+                    <Button variant="destructive" disabled={moderationMutation.isPending} onClick={() => moderationMutation.mutate({uuid: reviewing.uuid, moderationStatus: "rejected", moderationRevision: reviewing.moderationRevision, moderationReason: reviewReason})}>{copy.reject}</Button>
+                  </div>
+                </>}
+              </DialogContent>
+            </Dialog>
           </TabsContent>
 
         </Tabs>

@@ -197,6 +197,10 @@ export const properties = pgTable("properties", {
   moderatedBy: integer("moderated_by").references(() => agents.id, { onDelete: "set null" }),
   moderatedAt: timestamp("moderated_at"),
   moderationReason: text("moderation_reason"),
+  // Null for historical listings until they are submitted or edited.
+  moderationRevision: uuid("moderation_revision"),
+  moderationRequestedActive: boolean("moderation_requested_active"),
+  moderationFlaggedItems: text("moderation_flagged_items").array(),
   expiresAt: timestamp("expires_at"),
   managementStatus: text("management_status").default("Creada").notNull(), // Creada, Activa, Reservada, Alquilada, Inactiva, Vendida, En reforma
   hasCedulaHabitabilidad: boolean("has_cedula_habitabilidad").default(false).notNull(), // Whether the property has a cédula de habitabilidad

@@ -1,9 +1,11 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
+import { and, eq, or, sql, desc, count } from "drizzle-orm";
 import { storage } from "./storage";
 import { db } from "./db";
 import { debugLog } from "./debugLog";
 import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
+import { runPropertyModeration } from "./security/property-moderation-service";
 import { 
   insertPropertySchema,
   insertClientSchema,
@@ -14,6 +16,7 @@ import {
   insertAgentSchema,
   insertPropertyVisitRequestSchema,
   type Inquiry,
+  properties as propertyTable,
 } from "@shared/schema";
 import { z } from "zod";
 import { registerClaimRoutes } from "./claimRoutes";
@@ -391,6 +394,34 @@ async function userCanManageProperty(
   return { allowed: false, property };
 }
 
+const protectedPropertyFields = [
+  "moderationStatus", "moderatedBy", "moderatedAt", "moderationReason",
+  "moderationRevision", "moderationRequestedActive", "moderationFlaggedItems",
+  "fraudCount", "viewCount", "uuid", "slug", "createdAt",
+] as const;
+
+function propertyForSubmission(input: Record<string, any>, current?: any) {
+  const data = { ...input };
+  for (const key of protectedPropertyFields) delete data[key];
+  const draft = data.isDraft ?? current?.isDraft ?? true;
+  const requestedActive = data.isActive ?? current?.moderationRequestedActive ?? current?.isActive ?? true;
+  return {
+    ...data,
+    isActive: false,
+    moderationRevision: randomUUID(),
+    moderationRequestedActive: draft ? false : requestedActive,
+    moderationStatus: draft ? "draft" : "scanning",
+    moderationReason: null,
+    moderationFlaggedItems: [],
+    moderatedBy: null,
+    moderatedAt: null,
+  };
+}
+
+async function submitPropertyForScreening(property: any) {
+  return property.isDraft ? property : runPropertyModeration(property);
+}
+
 function isUniqueViolation(error: unknown): boolean {
   const seen = new Set<unknown>();
   let current: unknown = error;
@@ -416,6 +447,9 @@ function clientListingPayload(body: unknown) {
     "moderatedBy",
     "moderatedAt",
     "moderationReason",
+    "moderationRevision",
+    "moderationRequestedActive",
+    "moderationFlaggedItems",
     "viewCount",
     "uuid",
     "slug",
@@ -1597,8 +1631,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "No tienes permisos para modificar esta propiedad" });
       }
 
-      const updatedProperty = await storage.togglePropertyStatus(id, isActive);
-      res.status(200).json(updatedProperty);
+      if (typeof isActive !== "boolean") {
+        return res.status(400).json({ message: "Invalid visibility" });
+      }
+      const updatedProperty = await storage.updateProperty(id, propertyForSubmission({ isActive }, access.property) as any);
+      const result = await submitPropertyForScreening(updatedProperty);
+      res.status(200).json(result);
     } catch (error) {
       console.error('Error toggling property status:', error);
       res.status(500).json({ message: "Error al cambiar el estado de la propiedad" });
@@ -1612,7 +1650,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     requireCsrfForStateChange,
     async (req, res) => {
     try {
-      console.log('Attempting to create property with data:', req.body);
       const property = insertPropertySchema.parse(req.body);
 
       // Never trust client-supplied ownership — bind to the authenticated agent
@@ -1632,8 +1669,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         property.district = resolved.district;
       }
       
-      const result = await storage.createProperty(property);
-      console.log('Property created successfully:', result);
+      const result = await submitPropertyForScreening(await storage.createProperty(propertyForSubmission(property) as any));
       res.status(201).json(result);
     } catch (error) {
       console.error('Error creating property:', error);
@@ -1648,8 +1684,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     requireCsrfForStateChange,
     async (req, res) => {
     try {
-      console.log('Attempting to update property:', req.params.id, req.body);
-
       const access = await userCanManageProperty(req.user, req.params.id);
       if (!access.property) {
         return res.status(404).json({ message: "Propiedad no encontrada" });
@@ -1663,6 +1697,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Prevent reassignment of ownership via PATCH body
       property.agentId = access.property.agentId;
       property.agencyId = access.property.agencyId;
+      property.clientId = access.property.clientId;
 
       if (property.neighborhood) {
         const resolved = resolvePropertyLocation({
@@ -1675,8 +1710,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         property.district = resolved.district;
       }
 
-      const result = await storage.updateProperty(req.params.id, property);
-      console.log('Property updated successfully:', result);
+      const result = await submitPropertyForScreening(await storage.updateProperty(req.params.id, propertyForSubmission(property, access.property) as any));
       res.json(result);
     } catch (error) {
       console.error('Error updating property:', error);
@@ -1715,12 +1749,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
 
         const payload = clientListingPayload(req.body);
-        const result = await storage.createProperty({
+        const result = await submitPropertyForScreening(await storage.createProperty(propertyForSubmission({
           ...payload,
           agentId: null,
           agencyId: null,
           clientId: req.user!.id,
-        } as any);
+        }) as any));
         res.status(201).json(result);
       } catch (error) {
         if (isUniqueViolation(error)) {
@@ -1748,12 +1782,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
 
         const payload = clientListingPayload(req.body);
-        const result = await storage.updateProperty(existing.uuid, {
+        const result = await submitPropertyForScreening(await storage.updateProperty(existing.uuid, propertyForSubmission({
           ...payload,
           agentId: null,
           agencyId: null,
           clientId: req.user!.id,
-        } as any);
+        }, existing) as any));
         res.json(result);
       } catch (error) {
         console.error("Error updating client property:", error);
@@ -1798,6 +1832,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const includeInactive = req.query.includeInactive === 'true';
       const operationType = req.query.operationType as string | undefined;
 
+      const sessionUser = (req as any).session?.user as Express.Request["user"];
+      if (includeInactive && (!sessionUser || sessionUser.isClient || !agentId ||
+        (sessionUser.id !== agentId && sessionUser.agentType !== "super_admin" &&
+         !(sessionUser.agencyId && (await storage.getAgentRole(agentId))?.agencyId === sessionUser.agencyId)))) {
+        return res.status(403).json({ message: "Not authorized to view private properties" });
+      }
+
       debugLog(`GET /api/properties - Params: mostViewed=${mostViewed}, operationType=${operationType}, agentId=${agentId}, agencyId=${agencyId}, includeInactive=${includeInactive}`);
 
       let properties;
@@ -1806,15 +1847,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const cacheKey = `most-viewed-${operationType || 'all'}`;
         const etag = `"${cacheKey}-${Math.floor(Date.now() / 300000)}"`;
         
-        res.set({
-          'Cache-Control': 'public, max-age=300, stale-while-revalidate=600',
-          'ETag': etag
-        });
-
-        // Check if client has cached version
-        if (req.headers['if-none-match'] === etag) {
-          return res.status(304).end();
-        }
+        res.set({ 'Cache-Control': 'no-store' });
 
         const limit = req.query.limit ? parseInt(req.query.limit as string) : 6;
         properties = await storage.getMostViewedProperties(limit, operationType);
@@ -1885,6 +1918,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (!property) {
         return res.status(404).json({ message: "Property not found" });
+      }
+
+      if (property.moderationRevision && (property.moderationStatus !== "approved" || !property.isActive)) {
+        const sessionUser = (req as any).session?.user as Express.Request["user"];
+        const clientOwner = sessionUser?.isClient && property.clientId === sessionUser.id;
+        const agentAccess = !sessionUser?.isClient && (await userCanManageProperty(sessionUser, property.uuid)).allowed;
+        if (!clientOwner && !agentAccess) return res.status(404).json({ message: "Property not found" });
+        res.set("Cache-Control", "private, no-store");
+        return res.json(property);
       }
 
       // Increment view count and return the already-loaded property with the new count
@@ -2028,7 +2070,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Get properties
       const propertiesPromises = propertyUuids.map(uuid => storage.getPropertyByUuid(uuid));
       const propertiesResults = await Promise.all(propertiesPromises);
-      const validProperties = propertiesResults.filter((p): p is NonNullable<typeof p> => p !== null && p !== undefined);
+      const validProperties = propertiesResults.filter((p): p is NonNullable<typeof p> =>
+        p !== null && p !== undefined && (!p.moderationRevision || (p.isActive && p.moderationStatus === "approved")));
       
       if (validProperties.length === 0) {
         return res.status(400).json({ message: "No se encontraron propiedades válidas" });
@@ -2158,7 +2201,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const linkedProperties = await storage.getLinkedPropertiesForClient(clientId);
-      res.json(linkedProperties);
+      res.json(req.user!.isClient
+        ? linkedProperties.filter(p => !p.moderationRevision || (p.isActive && p.moderationStatus === "approved"))
+        : linkedProperties);
     } catch (error) {
       console.error("Error getting linked properties:", error);
       res.status(500).json({ message: "No se pudieron cargar las propiedades vinculadas" });
@@ -5555,15 +5600,38 @@ Gracias!
       const updatedImageUrls = [...currentImageUrls, imageURL];
 
       // Update property with new image URL
-      const updatedProperty = await storage.updateProperty(propertyId, {
+      const updatedProperty = await storage.updateProperty(propertyId, propertyForSubmission({
         ...property,
+        isActive: property.moderationRequestedActive ?? property.isActive,
         imageUrls: updatedImageUrls,
-      });
+      }, property) as any);
 
-      res.json(updatedProperty);
+      res.json(await submitPropertyForScreening(updatedProperty));
     } catch (error) {
       console.error("Error adding image to property:", error);
       res.status(500).json({ error: "Internal server error" });
+    }
+  });
+
+  app.post("/api/properties/:id/moderation/retry", requireAuth, requireCsrfForStateChange, async (req, res) => {
+    try {
+      const property = await storage.getPropertyByUuid(req.params.id);
+      if (!property) return res.status(404).json({ message: "Property not found" });
+      const allowed = req.user!.isClient
+        ? property.clientId === req.user!.id
+        : (await userCanManageProperty(req.user, property.uuid)).allowed;
+      if (!allowed) return res.status(403).json({ message: "Not authorized" });
+      if (property.isDraft || !property.moderationRevision || !["scan_error", "scanning"].includes(property.moderationStatus)) {
+        return res.status(400).json({ message: "This property cannot be retried" });
+      }
+      const updated = await storage.updateProperty(property.uuid, propertyForSubmission({
+        isActive: property.moderationRequestedActive ?? false,
+        isDraft: false,
+      }, property) as any);
+      res.json(await submitPropertyForScreening(updated));
+    } catch (error) {
+      console.error("Error retrying property screening:", error);
+      res.status(500).json({ message: "Could not retry screening" });
     }
   });
 
@@ -5997,18 +6065,20 @@ Gracias!
 
   app.get("/api/super-admin/moderation/queue", requireAuth, requireSuperAdmin, async (req, res) => {
     try {
-      const pending = await storage.getSuperAdminListings({
-        moderationStatus: "pending",
-        query: req.query.query as string | undefined,
-        page: 1,
-        pageSize: 100,
-      });
-
-      const flagged = pending.items.filter((listing) => listing.fraudCount > 0);
-      res.json({
-        pending: pending.items,
-        flagged,
-      });
+      const page = Math.max(1, Math.min(100000, Number(req.query.page) || 1));
+      const pageSize = 20;
+      const filter = String(req.query.filter || "all");
+      const query = String(req.query.query || "").trim().slice(0, 100);
+      const content = and(sql`${propertyTable.moderationRevision} IS NOT NULL`, sql`${propertyTable.moderationStatus} IN ('flagged', 'scan_error', 'rejected')`);
+      const fraud = sql`${propertyTable.fraudCount} > 0`;
+      const kind = filter === "content" ? content : filter === "fraud" ? fraud : or(content, fraud);
+      const where = and(eq(propertyTable.isDraft, false), kind, query ? sql`${propertyTable.title} ILIKE ${`%${query}%`}` : undefined);
+      const [items, [total]] = await Promise.all([
+        db.select().from(propertyTable).where(where).orderBy(desc(propertyTable.createdAt)).limit(pageSize).offset((page - 1) * pageSize),
+        db.select({ count: count() }).from(propertyTable).where(where),
+      ]);
+      res.set("Cache-Control", "private, no-store");
+      res.json({ items, total: Number(total.count), page, pageSize });
     } catch (error) {
       console.error("Error fetching moderation queue:", error);
       res.status(500).json({ message: "Error al obtener cola de moderación" });
@@ -6029,14 +6099,31 @@ Gracias!
           return res.status(400).json({ message: "Estado de moderación inválido" });
         }
 
-        const updated = await storage.updatePropertyModeration({
-          propertyUuid: uuid,
-          moderationStatus: moderationStatus as "pending" | "approved" | "rejected",
+        const current = await storage.getPropertyByUuid(uuid);
+        if (!current) return res.status(404).json({ message: "Listado no encontrado" });
+        const contentReview = !!current.moderationRevision && ["flagged", "scan_error", "rejected"].includes(current.moderationStatus);
+        const fraudRejection = moderationStatus === "rejected" && current.fraudCount > 0 && current.moderationStatus !== "scanning";
+        if (!["approved", "rejected"].includes(moderationStatus) || (!contentReview && !fraudRejection)) {
+          return res.status(409).json({ message: "This listing is not awaiting review" });
+        }
+        if ((req.body?.moderationRevision ?? null) !== current.moderationRevision) {
+          return res.status(409).json({ message: "The listing changed; refresh before reviewing it" });
+        }
+        const revisionMatch = current.moderationRevision
+          ? eq(propertyTable.moderationRevision, current.moderationRevision)
+          : sql`${propertyTable.moderationRevision} IS NULL`;
+        const [updated] = await db.update(propertyTable).set({
+          moderationStatus,
           moderationReason,
-          moderatorId: req.user!.id,
-        });
+          moderationRevision: current.moderationRevision ?? randomUUID(),
+          moderationRequestedActive: current.moderationRequestedActive ?? current.isActive,
+          moderatedBy: req.user!.id,
+          moderatedAt: new Date(),
+          isActive: moderationStatus === "approved" ? (current.moderationRequestedActive ?? current.isActive) : false,
+        }).where(and(eq(propertyTable.uuid, uuid), revisionMatch, eq(propertyTable.moderationStatus, current.moderationStatus))).returning();
+        cache.clearPropertyCaches();
         if (!updated) {
-          return res.status(404).json({ message: "Listado no encontrado" });
+          return res.status(409).json({ message: "The listing changed; refresh before reviewing it" });
         }
 
         await storage.createAdminAuditLog({

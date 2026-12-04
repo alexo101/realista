@@ -24,6 +24,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAutosave } from "@/hooks/use-autosave";
 import { PropertyForm } from "@/components/PropertyForm";
 import { PropertyFormMultiStep } from "@/components/PropertyFormMultiStep";
+import { PropertyModerationNotice } from "@/components/PropertyModerationNotice";
 import { ClientForm } from "@/components/ClientForm";
 import { AddClientModal } from "@/components/AddClientModal";
 import { ClientHistoryTimeline } from "@/components/ClientHistoryTimeline";
@@ -2237,7 +2238,7 @@ export default function ManagePage() {
                         setPropertyToReturnTo(null);
                       }}
                       initialData={editingProperty ? {
-                        isActive: editingProperty.isActive,
+                        isActive: editingProperty.moderationRequestedActive ?? editingProperty.isActive,
                         title: editingProperty.title,
                         description: editingProperty.description,
                         price: editingProperty.price,
@@ -2349,6 +2350,7 @@ export default function ManagePage() {
                                     }>
                                       {property.managementStatus || 'Creada'}
                                     </Badge>
+                                    <PropertyModerationNotice property={property} compact />
                                   </TableCell>
                                   <TableCell className="text-sm">
                                     {property.operationType || '-'}
@@ -2448,6 +2450,7 @@ export default function ManagePage() {
                               <div className="flex items-start justify-between mb-1">
                                 <h3 className="font-semibold text-sm line-clamp-1 flex-1 mr-1">{property.title || property.address}</h3>
                               </div>
+                              <PropertyModerationNotice property={property} compact />
 
                               <div className="flex items-center gap-1.5 mb-1">
                                 <p className="text-lg font-bold text-primary">€{property.price?.toLocaleString()}</p>
