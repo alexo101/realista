@@ -162,6 +162,13 @@
       "when": 1796479200000,
       "tag": "0022_reviewed_fraud_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796482800000,
+      "tag": "0023_moderation_scan_started_at",
+      "breakpoints": true
     }
   ]
 }

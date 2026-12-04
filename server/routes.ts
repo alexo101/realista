@@ -18,6 +18,10 @@ import {
   type Inquiry,
   properties as propertyTable,
   adminAuditLogs,
+  agents as agentTable,
+  clients as clientTable,
+  agencies as agencyTable,
+  networks as networkTable,
 } from "@shared/schema";
 import { pendingFraudReports } from "@shared/fraud-report-review";
 import { z } from "zod";
@@ -120,6 +124,7 @@ import { randomUUID } from 'crypto';
 import { comparePassword, hashPassword, isPasswordHashed } from "./security/password";
 import { createPasswordResetToken, createPasswordSetupToken, hashPasswordResetToken } from "./security/password-reset";
 import { provisionProfessional } from "./services/professionalProvisioningService";
+import { assignProfessionalRole, AccessChangeError } from "./services/super-admin-access";
 import {
   applyFeatureTourAction,
   featureTourActionSchema,
@@ -398,7 +403,7 @@ async function userCanManageProperty(
 
 const protectedPropertyFields = [
   "moderationStatus", "moderatedBy", "moderatedAt", "moderationReason",
-  "moderationRevision", "moderationRequestedActive", "moderationFlaggedItems",
+  "moderationRevision", "moderationRequestedActive", "moderationFlaggedItems", "moderationScanStartedAt",
   "fraudCount", "fraudReviewedCount", "viewCount", "uuid", "slug", "createdAt",
 ] as const;
 
@@ -411,6 +416,7 @@ function propertyForSubmission(input: Record<string, any>, current?: any) {
     ...data,
     isActive: false,
     moderationRevision: randomUUID(),
+    moderationScanStartedAt: draft ? null : new Date(),
     moderationRequestedActive: draft ? false : requestedActive,
     moderationStatus: draft ? "draft" : "scanning",
     moderationReason: null,
@@ -422,6 +428,33 @@ function propertyForSubmission(input: Record<string, any>, current?: any) {
 
 async function submitPropertyForScreening(property: any) {
   return property.isDraft ? property : runPropertyModeration(property);
+}
+
+async function retryFailedScreening(uuid: string, revision: string, actor?: { id: number; email: string }, allowStaleScanning = false) {
+  return db.transaction(async tx => {
+    const [updated] = await tx.update(propertyTable).set({
+      moderationStatus: "scanning",
+      moderationRevision: randomUUID(),
+      moderationScanStartedAt: new Date(),
+      moderationReason: null,
+      moderationFlaggedItems: [],
+      moderatedBy: null,
+      moderatedAt: null,
+      isActive: false,
+    }).where(and(
+      eq(propertyTable.uuid, uuid), eq(propertyTable.isDraft, false),
+      or(eq(propertyTable.moderationStatus, "scan_error"), allowStaleScanning ? and(
+        eq(propertyTable.moderationStatus, "scanning"),
+        sql`(${propertyTable.moderationScanStartedAt} IS NULL OR ${propertyTable.moderationScanStartedAt} < NOW() - INTERVAL '3 minutes')`,
+      ) : undefined), eq(propertyTable.moderationRevision, revision),
+    )).returning();
+    if (!updated) return null;
+    if (actor) await tx.insert(adminAuditLogs).values({
+      actorId: actor.id, actorEmail: actor.email, action: "property_scan_retried", targetType: "property", targetId: uuid,
+      beforeState: { moderationStatus: "scan_error" }, afterState: { moderationStatus: "scanning" }, metadata: { source: "super_admin" },
+    });
+    return updated;
+  });
 }
 
 function isUniqueViolation(error: unknown): boolean {
@@ -451,6 +484,7 @@ function clientListingPayload(body: unknown) {
     "moderatedAt",
     "moderationReason",
     "moderationRevision",
+    "moderationScanStartedAt",
     "moderationRequestedActive",
     "moderationFlaggedItems",
     "viewCount",
@@ -5625,12 +5659,10 @@ Gracias!
         : (await userCanManageProperty(req.user, property.uuid)).allowed;
       if (!allowed) return res.status(403).json({ message: "Not authorized" });
       if (property.isDraft || !property.moderationRevision || !["scan_error", "scanning"].includes(property.moderationStatus)) {
-        return res.status(400).json({ message: "This property cannot be retried" });
+        return res.status(409).json({ message: "This property cannot be retried" });
       }
-      const updated = await storage.updateProperty(property.uuid, propertyForSubmission({
-        isActive: property.moderationRequestedActive ?? false,
-        isDraft: false,
-      }, property) as any);
+      const updated = await retryFailedScreening(property.uuid, property.moderationRevision, undefined, true);
+      if (!updated) return res.status(409).json({ message: "The property changed; refresh before retrying" });
       res.json(await submitPropertyForScreening(updated));
     } catch (error) {
       console.error("Error retrying property screening:", error);
@@ -5734,27 +5766,33 @@ Gracias!
     requireCsrfForStateChange,
     async (req, res) => {
       try {
+        if (!["agent", "client"].includes(req.params.kind)) return res.status(400).json({ message: "Tipo de usuario inválido" });
         const kind = req.params.kind === "client" ? "client" : "agent";
         const id = Number(req.params.id);
-        const isActive = Boolean(req.body?.isActive);
-        if (!Number.isFinite(id)) {
+        const parsedStatus = z.boolean().safeParse(req.body?.isActive);
+        if (!Number.isInteger(id) || id < 1 || !parsedStatus.success) {
           return res.status(400).json({ message: "ID inválido" });
         }
+        const isActive = parsedStatus.data;
 
         if (kind === "agent" && id === req.user!.id) {
           return res.status(400).json({ message: "No puedes desactivar tu propio usuario" });
         }
 
-        await storage.setUserActiveStatus({ kind, id, isActive });
-        await storage.createAdminAuditLog({
-          actorId: req.user!.id,
-          actorEmail: req.user!.email,
-          action: "user_status_update",
-          targetType: kind,
-          targetId: String(id),
-          afterState: { isActive },
-          metadata: { source: "super_admin" },
+        const updated = await db.transaction(async tx => {
+          const table = kind === "agent" ? agentTable : clientTable;
+          const [current] = await tx.select({ isActive: table.isActive }).from(table).where(eq(table.id, id)).for("update");
+          if (!current) return false;
+          await tx.update(table).set({ isActive }).where(eq(table.id, id));
+          if (!isActive) await tx.execute(sql`DELETE FROM "session" WHERE sess->'user'->>'id' = ${String(id)} AND sess->'user'->>'isClient' = ${kind === "client" ? "true" : "false"}`);
+          await tx.insert(adminAuditLogs).values({
+            actorId: req.user!.id, actorEmail: req.user!.email, action: "user_status_update",
+            targetType: kind, targetId: String(id), beforeState: { isActive: current.isActive },
+            afterState: { isActive }, metadata: { source: "super_admin" },
+          });
+          return true;
         });
+        if (!updated) return res.status(404).json({ message: "Usuario no encontrado" });
         res.json({ success: true });
       } catch (error) {
         console.error("Error updating user status:", error);
@@ -5803,40 +5841,131 @@ Gracias!
     async (req, res) => {
       try {
         const id = Number(req.params.id);
-        const role = String(req.body?.role || "").trim().toLowerCase();
-        const allowedRoles = new Set(["agent", "agency_member", "network_admin", "super_admin"]);
-        if (!Number.isFinite(id)) {
+        const parsed = z.object({
+          role: z.enum(["independent", "agency_member", "agency_admin", "network_admin", "super_admin"]),
+          agencyId: z.number().int().positive().optional(),
+          networkId: z.number().int().positive().optional(),
+          confirmChange: z.boolean(),
+        }).safeParse(req.body);
+        if (!Number.isInteger(id) || id < 1) {
           return res.status(400).json({ message: "ID inválido" });
         }
-        if (!allowedRoles.has(role)) {
+        if (!parsed.success) {
           return res.status(400).json({ message: "Rol inválido" });
         }
-        if (id === req.user!.id && role !== "super_admin") {
-          return res.status(400).json({ message: "No puedes degradar tu propio rol de SuperAdmin" });
-        }
-
-        const normalizedRole = role === "agent" ? "independent" : role;
-        const updated = await storage.updateAgentRole(id, normalizedRole);
-        if (!updated) {
-          return res.status(404).json({ message: "Usuario no encontrado" });
-        }
-
-        await storage.createAdminAuditLog({
-          actorId: req.user!.id,
-          actorEmail: req.user!.email,
-          action: "user_role_update",
-          targetType: "agent",
-          targetId: String(id),
-          afterState: { agentType: normalizedRole },
-          metadata: { source: "super_admin" },
-        });
-        res.json({ success: true, user: updated });
+        const result = await assignProfessionalRole({ ...parsed.data, agentId: id, actorId: req.user!.id, actorEmail: req.user!.email });
+        res.json(result);
       } catch (error) {
+        if (error instanceof AccessChangeError) return res.status(error.status).json({ message: error.message });
         console.error("Error updating user role:", error);
         res.status(500).json({ message: "Error al actualizar rol" });
       }
     },
   );
+
+  app.get("/api/super-admin/affiliations", requireAuth, requireSuperAdmin, async (_req, res) => {
+    try {
+      const [agencies, networks] = await Promise.all([
+        db.select({ id: agencyTable.id, name: agencyTable.agencyName }).from(agencyTable).where(sql`${agencyTable.deletedAt} IS NULL`).orderBy(agencyTable.agencyName),
+        db.select({ id: networkTable.id, name: networkTable.name }).from(networkTable).where(sql`${networkTable.deletedAt} IS NULL`).orderBy(networkTable.name),
+      ]);
+      res.json({ agencies, networks });
+    } catch {
+      res.status(500).json({ message: "Could not load agencies and networks" });
+    }
+  });
+
+  app.get("/api/super-admin/action-history", requireAuth, requireSuperAdmin, async (req, res) => {
+    try {
+      const page = Math.max(1, Math.min(100000, Number(req.query.page) || 1));
+      const actor = String(req.query.actor || "").trim().slice(0, 100);
+      const action = String(req.query.action || "").trim().slice(0, 100);
+      const target = String(req.query.target || "").trim().slice(0, 100);
+      const from = String(req.query.from || "");
+      const to = String(req.query.to || "");
+      if ([from, to].some(value => value && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value))))) {
+        return res.status(400).json({ message: "Invalid date" });
+      }
+      const where = and(
+        actor ? sql`COALESCE(${adminAuditLogs.actorEmail}, '') ILIKE ${`%${actor}%`}` : undefined,
+        action ? sql`${adminAuditLogs.action} ILIKE ${`%${action}%`}` : undefined,
+        target ? sql`(
+          CONCAT(${adminAuditLogs.targetType}, ' ', ${adminAuditLogs.targetId}) ILIKE ${`%${target}%`}
+          OR (${adminAuditLogs.targetType} = 'agent' AND EXISTS (SELECT 1 FROM agents a WHERE a.id::text = ${adminAuditLogs.targetId} AND CONCAT(a.name, ' ', a.surname, ' ', a.email) ILIKE ${`%${target}%`}))
+          OR (${adminAuditLogs.targetType} = 'client' AND EXISTS (SELECT 1 FROM clients c WHERE c.id::text = ${adminAuditLogs.targetId} AND CONCAT(c.name, ' ', c.surname, ' ', c.email) ILIKE ${`%${target}%`}))
+          OR (${adminAuditLogs.targetType} = 'agency' AND EXISTS (SELECT 1 FROM agencies a WHERE a.id::text = ${adminAuditLogs.targetId} AND a.agency_name ILIKE ${`%${target}%`}))
+          OR (${adminAuditLogs.targetType} = 'property' AND EXISTS (SELECT 1 FROM properties p WHERE p.uuid::text = ${adminAuditLogs.targetId} AND p.title ILIKE ${`%${target}%`}))
+        )` : undefined,
+        from ? sql`${adminAuditLogs.createdAt} >= ${from}::date` : undefined,
+        to ? sql`${adminAuditLogs.createdAt} < ${to}::date + INTERVAL '1 day'` : undefined,
+      );
+      const [items, [total]] = await Promise.all([
+        db.select().from(adminAuditLogs).where(where).orderBy(desc(adminAuditLogs.createdAt), desc(adminAuditLogs.id)).limit(20).offset((page - 1) * 20),
+        db.select({ count: count() }).from(adminAuditLogs).where(where),
+      ]);
+      const allowed = new Set(["agentType", "agencyId", "agencyRole", "networkId", "role", "previousAgencyAdminId", "isActive", "moderationStatus", "totalReports", "reviewedReports", "emailSent", "delivery", "changes", "sectionVisibility"]);
+      const sanitize = (value: unknown) => {
+        if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+        return Object.fromEntries(Object.entries(value).filter(([key, v]) => allowed.has(key) && (typeof v !== "object" || v === null || key === "changes" || key === "sectionVisibility"))
+          .map(([key, v]) => [key, key === "changes" || key === "sectionVisibility" ? Object.fromEntries(Object.entries((v || {}) as Record<string, unknown>).filter(([k, item]) => /^[a-zA-Z]+$/.test(k) && typeof item === "boolean")) : v]));
+      };
+      res.json({ items: items.map(row => ({
+        id: row.id, actorEmail: row.actorEmail, action: row.action, targetType: row.targetType, targetId: row.targetId,
+        before: sanitize(row.beforeState), after: sanitize(row.afterState), createdAt: row.createdAt,
+      })), total: Number(total.count), page });
+    } catch (error) {
+      console.error("Error fetching action history:", error);
+      res.status(500).json({ message: "Could not load action history" });
+    }
+  });
+
+  app.post("/api/super-admin/users/:kind/:id/recovery", requireAuth, requireSuperAdmin, requireCsrfForStateChange, async (req, res) => {
+    let logId: number | undefined;
+    try {
+      const kind = z.enum(["agent", "client"]).parse(req.params.kind);
+      const id = z.coerce.number().int().positive().parse(req.params.id);
+      const language = z.enum(["es", "en", "fr", "it"]).catch("es").parse(req.body?.language);
+      const user = kind === "agent" ? await storage.getAgentById(id) : await storage.getClient(id);
+      if (!user || (kind === "agent" && "deletedAt" in user && user.deletedAt)) return res.status(404).json({ message: "Account not found" });
+      if (!user.isActive) return res.status(409).json({ message: "Reactivate the account before sending an access email" });
+      const hasPassword = isPasswordHashed(user.password);
+      if (!hasPassword && kind === "client") return res.status(409).json({ message: "This client cannot use a password reset link" });
+      const purpose = hasPassword ? "reset" : "welcome";
+      const log = await db.transaction(async tx => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`recovery:${kind}:${id}`}))`);
+        const [recent] = await tx.select({ count: count() }).from(adminAuditLogs).where(and(
+          eq(adminAuditLogs.action, "account_recovery_email"), eq(adminAuditLogs.targetType, kind), eq(adminAuditLogs.targetId, String(id)),
+          sql`${adminAuditLogs.createdAt} > NOW() - INTERVAL '15 minutes'`,
+        ));
+        if (Number(recent.count) >= 3) return null;
+        const [created] = await tx.insert(adminAuditLogs).values({
+          actorId: req.user!.id, actorEmail: req.user!.email, action: "account_recovery_email", targetType: kind, targetId: String(id),
+          afterState: { delivery: "pending" }, metadata: { source: "super_admin", purpose },
+        }).returning({ id: adminAuditLogs.id });
+        return created;
+      });
+      if (!log) return res.status(429).json({ message: "Too many requests. Try again later." });
+      logId = log.id;
+      const setup = purpose === "welcome" ? createPasswordSetupToken() : createPasswordResetToken();
+      await storage.createPasswordResetToken({ tokenHash: setup.tokenHash, userType: kind, userId: id, purpose, expiresAt: setup.expiresAt });
+      let sent: boolean;
+      if (purpose === "welcome") {
+        const role = await storage.getAgentRole(id);
+        const profile = (user as typeof agentTable.$inferSelect).agentType === "network_admin" ? "network" : role.agencyId ? "agency" : "agent";
+        sent = await sendProvisionWelcomeEmail(user.email, `${user.name || ""} ${user.surname || ""}`.trim(), setup.token, language, profile);
+      } else {
+        sent = await sendPasswordResetEmail(user.email, user.name, setup.token, language);
+      }
+      await db.update(adminAuditLogs).set({ afterState: { delivery: sent ? "sent" : "failed", emailSent: sent } }).where(eq(adminAuditLogs.id, logId));
+      if (!sent) return res.status(502).json({ message: "The email could not be sent" });
+      res.json({ sent: true, purpose });
+    } catch (error) {
+      if (logId) await db.update(adminAuditLogs).set({ afterState: { delivery: "failed" } }).where(eq(adminAuditLogs.id, logId)).catch(() => {});
+      if (error instanceof z.ZodError) return res.status(400).json({ message: "Invalid request" });
+      console.error("Error sending account recovery email:", error);
+      res.status(500).json({ message: "Could not send the access email" });
+    }
+  });
 
   app.get("/api/super-admin/roles", requireAuth, requireSuperAdmin, async (_req, res) => {
     res.json([
@@ -5935,46 +6064,10 @@ Gracias!
     requireSuperAdmin,
     requireCsrfForStateChange,
     async (req, res) => {
-      try {
-        const agentId = Number(req.params.agentId);
-        const agent = await storage.getAgentById(agentId);
-        if (!agent) return res.status(404).json({ message: "Usuario no encontrado" });
-        if (isPasswordHashed(agent.password)) {
-          return res.status(400).json({ message: "La cuenta ya tiene una contraseña configurada" });
-        }
-        const setup = createPasswordSetupToken();
-        await storage.createPasswordResetToken({
-          tokenHash: setup.tokenHash,
-          userType: "agent",
-          userId: agent.id,
-          purpose: "welcome",
-          expiresAt: setup.expiresAt,
-        });
-        const role = await storage.getAgentRole(agent.id);
-        const agency = role.agencyId ? await storage.getAgencyById(role.agencyId) : undefined;
-        const profile = agent.agentType === "network_admin" ? "network" : agency ? "agency" : "agent";
-        const language = z.enum(["es", "en", "fr"]).catch("es").parse(req.body?.language);
-        const emailSent = await sendProvisionWelcomeEmail(
-          agent.email,
-          `${agent.name || ""} ${agent.surname || ""}`.trim(),
-          setup.token,
-          language,
-          profile,
-        );
-        await storage.createAdminAuditLog({
-          actorId: req.user!.id,
-          actorEmail: req.user!.email,
-          action: "professional_welcome_resent",
-          targetType: "agent",
-          targetId: String(agent.id),
-          afterState: { emailSent, language },
-          metadata: { source: "super_admin" },
-        });
-        return res.json({ welcomeEmailSent: emailSent });
-      } catch (error) {
-        console.error("Error resending professional welcome:", error);
-        return res.status(500).json({ message: "No se pudo reenviar el email de acceso" });
-      }
+      const agent = await storage.getAgentById(Number(req.params.agentId));
+      if (!agent) return res.status(404).json({ message: "Usuario no encontrado" });
+      if (isPasswordHashed(agent.password)) return res.status(400).json({ message: "La cuenta ya tiene una contraseña configurada" });
+      return res.redirect(307, `/api/super-admin/users/agent/${agent.id}/recovery`);
     },
   );
 
@@ -6024,22 +6117,22 @@ Gracias!
           return res.status(400).json({ message: "Datos de visibilidad inválidos" });
         }
         const patch = parsed.data as StoredSectionVisibility;
-        const updated = targetType === "agency"
-          ? await storage.updateAgencySectionVisibility(id, patch)
-          : await storage.updateAgentSectionVisibility(id, patch);
+        const updated = await db.transaction(async tx => {
+          const table = targetType === "agency" ? agencyTable : agentTable;
+          const [row] = await tx.select({ value: table.sectionVisibility }).from(table).where(eq(table.id, id)).for("update");
+          if (!row) return undefined;
+          const next = { ...(row.value || {}), ...patch };
+          await tx.update(table).set({ sectionVisibility: next }).where(eq(table.id, id));
+          await tx.insert(adminAuditLogs).values({
+            actorId: req.user!.id, actorEmail: req.user!.email, action: "section_visibility_update",
+            targetType, targetId: String(id), beforeState: { sectionVisibility: row.value },
+            afterState: { changes: patch, sectionVisibility: next }, metadata: { source: "super_admin" },
+          });
+          return next;
+        });
         if (!updated) {
           return res.status(404).json({ message: targetType === "agency" ? "Agencia no encontrada" : "Agente no encontrado" });
         }
-
-        await storage.createAdminAuditLog({
-          actorId: req.user!.id,
-          actorEmail: req.user!.email,
-          action: "section_visibility_update",
-          targetType,
-          targetId: String(id),
-          afterState: { changes: patch, sectionVisibility: updated },
-          metadata: { source: "super_admin" },
-        });
 
         res.json({ id, sectionVisibility: updated });
       } catch (error) {
@@ -6125,6 +6218,19 @@ Gracias!
     }
   });
 
+  app.post("/api/super-admin/properties/:uuid/retry-screening", requireAuth, requireSuperAdmin, requireCsrfForStateChange, async (req, res) => {
+    try {
+      const { revision } = z.object({ revision: z.string().uuid() }).parse(req.body);
+      const updated = await retryFailedScreening(req.params.uuid, revision, req.user!);
+      if (!updated) return res.status(409).json({ message: "The property changed; refresh before retrying" });
+      res.json(await submitPropertyForScreening(updated));
+    } catch (error) {
+      if (error instanceof z.ZodError) return res.status(400).json({ message: "Invalid revision" });
+      console.error("Error retrying screening:", error);
+      res.status(500).json({ message: "Could not retry screening" });
+    }
+  });
+
   app.patch(
     "/api/super-admin/listings/:uuid/moderation",
     requireAuth,
@@ -6152,7 +6258,8 @@ Gracias!
         const revisionMatch = current.moderationRevision
           ? eq(propertyTable.moderationRevision, current.moderationRevision)
           : sql`${propertyTable.moderationRevision} IS NULL`;
-        const [updated] = await db.update(propertyTable).set({
+        const updated = await db.transaction(async tx => {
+          const [result] = await tx.update(propertyTable).set({
           moderationStatus,
           moderationReason,
           moderationFlaggedItems: moderationStatus === "approved" ? [] : current.moderationFlaggedItems,
@@ -6161,29 +6268,21 @@ Gracias!
           moderatedBy: req.user!.id,
           moderatedAt: new Date(),
           isActive: moderationStatus === "approved" ? (current.moderationRequestedActive ?? current.isActive) : false,
-        }).where(and(eq(propertyTable.uuid, uuid), revisionMatch, eq(propertyTable.moderationStatus, current.moderationStatus))).returning();
+          }).where(and(eq(propertyTable.uuid, uuid), revisionMatch, eq(propertyTable.moderationStatus, current.moderationStatus))).returning();
+          if (!result) return undefined;
+          await tx.insert(adminAuditLogs).values({
+            actorId: req.user!.id, actorEmail: req.user!.email, action: "listing_moderation_update",
+            targetType: "property", targetId: uuid,
+            beforeState: { moderationStatus: current.moderationStatus, moderationReason: current.moderationReason, moderationFlaggedItems: current.moderationFlaggedItems },
+            afterState: { moderationStatus, moderationReason }, metadata: { source: "super_admin" },
+          });
+          return result;
+        });
         cache.clearPropertyCaches();
         if (!updated) {
           return res.status(409).json({ message: "The listing changed; refresh before reviewing it" });
         }
 
-        await storage.createAdminAuditLog({
-          actorId: req.user!.id,
-          actorEmail: req.user!.email,
-          action: "listing_moderation_update",
-          targetType: "property",
-          targetId: uuid,
-          beforeState: {
-            moderationStatus: current.moderationStatus,
-            moderationReason: current.moderationReason,
-            moderationFlaggedItems: current.moderationFlaggedItems,
-          },
-          afterState: {
-            moderationStatus,
-            moderationReason,
-          },
-          metadata: { source: "super_admin" },
-        });
         res.json(updated);
       } catch (error) {
         console.error("Error moderating listing:", error);

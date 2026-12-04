@@ -200,6 +200,7 @@ export const properties = pgTable("properties", {
   moderationReason: text("moderation_reason"),
   // Null for historical listings until they are submitted or edited.
   moderationRevision: uuid("moderation_revision"),
+  moderationScanStartedAt: timestamp("moderation_scan_started_at"),
   moderationRequestedActive: boolean("moderation_requested_active"),
   moderationFlaggedItems: text("moderation_flagged_items").array(),
   expiresAt: timestamp("expires_at"),

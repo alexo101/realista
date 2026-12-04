@@ -18,6 +18,7 @@ import { Loader2, ShieldCheck, Users, Home, Search, Plus, Info } from "lucide-re
 import { SectionVisibilityManager } from "@/components/SectionVisibilityManager";
 import { moderationCopy } from "@/components/PropertyModerationNotice";
 import { pendingFraudReports } from "@shared/fraud-report-review";
+import { ActionHistory, UserAccessActions, type AccessUser } from "@/components/SuperAdminAccessTools";
 
 type DashboardStats = {
   totalUsers: number;
@@ -29,15 +30,8 @@ type DashboardStats = {
   flaggedListings: number;
 };
 
-type SuperAdminUser = {
-  id: number;
-  name: string | null;
-  email: string;
-  role: string;
-  agency: string | null;
-  status: "active" | "inactive";
+type SuperAdminUser = AccessUser & {
   lastLoginAt: string | null;
-  kind: "agent" | "client";
 };
 
 type UsersResponse = {
@@ -275,22 +269,6 @@ export default function SuperAdminPage() {
     },
   });
 
-  const roleMutation = useMutation({
-    mutationFn: async (payload: { id: number; role: string }) =>
-      apiRequest("PATCH", `/api/super-admin/users/${payload.id}/role`, { role: payload.role }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [usersApiUrl] });
-      toast({ title: t("superAdmin.toasts.roleUpdated") });
-    },
-    onError: () => {
-      toast({
-        title: t("superAdmin.toasts.error"),
-        description: t("superAdmin.toasts.roleUpdateFailed"),
-        variant: "destructive",
-      });
-    },
-  });
-
   const moderationMutation = useMutation({
     mutationFn: async (payload: { uuid: string; moderationStatus: "pending" | "approved" | "rejected"; moderationReason?: string; moderationRevision?: string | null }) =>
       apiRequest("PATCH", `/api/super-admin/listings/${payload.uuid}/moderation`, payload),
@@ -328,6 +306,23 @@ export default function SuperAdminPage() {
     },
   });
 
+  const retryScreeningMutation = useMutation({
+    mutationFn: (listing: Listing) => apiRequest("POST", `/api/super-admin/properties/${listing.uuid}/retry-screening`, { revision: listing.moderationRevision }),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: [moderationUrl] });
+      queryClient.invalidateQueries({ queryKey: ["/api/super-admin/dashboard"] });
+      setReviewing(result.moderationStatus === "scan_error" ? result : null);
+      const message = result.moderationStatus === "scan_error" ? copy.retryError
+        : result.moderationStatus === "flagged" ? copy.flagged : copy.approved;
+      toast({ title: message, variant: result.moderationStatus === "scan_error" ? "destructive" : "default" });
+    },
+    onError: () => {
+      queryClient.invalidateQueries({ queryKey: [moderationUrl] });
+      setReviewing(null);
+      toast({ title: copy.retryError, variant: "destructive" });
+    },
+  });
+
   const provisionMutation = useMutation({
     mutationFn: async (data: typeof provisionForm & { kind: typeof provisionKind }) =>
       apiRequest("POST", "/api/super-admin/provision", data),
@@ -357,12 +352,12 @@ export default function SuperAdminPage() {
       });
     },
     onSuccess: (result) => {
-      setLastProvisioned((previous) => previous ? { ...previous, emailSent: result.welcomeEmailSent === true } : previous);
+      setLastProvisioned((previous) => previous ? { ...previous, emailSent: result.sent === true } : previous);
       toast({
-        title: result.welcomeEmailSent === true
+        title: result.sent === true
           ? t("superAdmin.toasts.welcomeResent")
           : t("superAdmin.toasts.welcomeFailed"),
-        variant: result.welcomeEmailSent === true ? "default" : "destructive",
+        variant: result.sent === true ? "default" : "destructive",
       });
     },
     onError: (error: any) => toast({
@@ -587,6 +582,8 @@ export default function SuperAdminPage() {
             <Card>
               <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
                 <CardTitle>{t("superAdmin.users.title")}</CardTitle>
+                <div className="flex flex-wrap gap-2">
+                <ActionHistory />
                 <Dialog open={provisionOpen} onOpenChange={setProvisionOpen}>
                   <DialogTrigger asChild>
                     <Button><Plus className="mr-2 h-4 w-4" />{t("superAdmin.provisioning.title")}</Button>
@@ -634,6 +631,7 @@ export default function SuperAdminPage() {
                     </form>
                   </DialogContent>
                 </Dialog>
+                </div>
               </CardHeader>
               <CardContent className="space-y-3">
                 {lastProvisioned && (
@@ -667,7 +665,8 @@ export default function SuperAdminPage() {
                       <SelectItem value="super_admin">{t("superAdmin.roles.superAdmin")}</SelectItem>
                       <SelectItem value="network_admin">{t("superAdmin.roles.networkAdmin")}</SelectItem>
                       <SelectItem value="agency_admin">{t("superAdmin.roles.agencyAdmin")}</SelectItem>
-                      <SelectItem value="agent">{t("superAdmin.roles.agent")}</SelectItem>
+                      <SelectItem value="agency_member">{t("superAdmin.roles.agencyMember")}</SelectItem>
+                      <SelectItem value="independent">{t("superAdmin.roles.agent")}</SelectItem>
                       <SelectItem value="client">{t("superAdmin.roles.client")}</SelectItem>
                     </SelectContent>
                   </Select>
@@ -726,6 +725,7 @@ export default function SuperAdminPage() {
                         </div>
                       </TableHead>
                       <TableHead>{t("superAdmin.table.agency")}</TableHead>
+                      <TableHead>{t("superAdmin.table.network")}</TableHead>
                       <TableHead>{t("superAdmin.table.status")}</TableHead>
                       <TableHead>{t("superAdmin.table.lastLogin")}</TableHead>
                       <TableHead className="text-right">{t("superAdmin.table.actions")}</TableHead>
@@ -736,7 +736,7 @@ export default function SuperAdminPage() {
                       !usersQueryResult.isLoading &&
                       !usersQueryResult.isError ? (
                       <TableRow>
-                        <TableCell colSpan={7} className="text-center text-muted-foreground">
+                        <TableCell colSpan={8} className="text-center text-muted-foreground">
                           {t("superAdmin.empty")}
                         </TableCell>
                       </TableRow>
@@ -746,35 +746,16 @@ export default function SuperAdminPage() {
                           <TableCell>{item.name || t("superAdmin.search.noName")}</TableCell>
                           <TableCell>{item.email}</TableCell>
                           <TableCell>
-                            {item.kind !== "agent" ? (
-                              <Badge variant="outline">
-                                {translateKnownValue(t, ROLE_TRANSLATION_KEYS, item.role)}
-                              </Badge>
-                            ) : (
-                              <Select
-                                value={item.role}
-                                onValueChange={(value) => {
-                                  roleMutation.mutate({
-                                    id: item.id,
-                                    role: value === "agency_admin" ? "agency_member" : value,
-                                  });
-                                }}
-                                disabled={roleMutation.isPending}
-                              >
-                                <SelectTrigger className="w-40">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="super_admin">{t("superAdmin.roles.superAdmin")}</SelectItem>
-                                  <SelectItem value="network_admin">{t("superAdmin.roles.networkAdmin")}</SelectItem>
-                                  <SelectItem value="agency_admin">{t("superAdmin.roles.agencyAdmin")}</SelectItem>
-                                  <SelectItem value="agency_member">{t("superAdmin.roles.agencyMember")}</SelectItem>
-                                  <SelectItem value="agent">{t("superAdmin.roles.agent")}</SelectItem>
-                                </SelectContent>
-                              </Select>
-                            )}
+                            <Badge variant="outline">{translateKnownValue(t, ROLE_TRANSLATION_KEYS, item.role)}</Badge>
                           </TableCell>
-                          <TableCell>{item.agency || "-"}</TableCell>
+                          <TableCell>
+                            {item.agency || "-"}
+                            {item.agencyRole && <p className="text-xs text-muted-foreground">{t(item.agencyRole === "admin" ? "superAdmin.roles.agencyAdmin" : "superAdmin.roles.agencyMember")}</p>}
+                          </TableCell>
+                          <TableCell>
+                            {item.network || "-"}
+                            {item.role === "network_admin" && !item.network && <p className="text-xs text-destructive">{t("superAdmin.roleGuide.missingNetwork")}</p>}
+                          </TableCell>
                           <TableCell>
                             <Badge variant={item.status === "active" ? "default" : "secondary"}>
                               {translateKnownValue(t, STATUS_TRANSLATION_KEYS, item.status)}
@@ -784,6 +765,11 @@ export default function SuperAdminPage() {
                             {item.lastLoginAt ? new Date(item.lastLoginAt).toLocaleString(language) : "-"}
                           </TableCell>
                           <TableCell className="text-right">
+                            <div className="flex flex-wrap justify-end gap-2">
+                            <UserAccessActions user={item} onChanged={() => {
+                              queryClient.invalidateQueries({ queryKey: [usersApiUrl] });
+                              queryClient.invalidateQueries({ queryKey: ["/api/super-admin/dashboard"] });
+                            }} />
                             <Button
                               variant="outline"
                               size="sm"
@@ -800,6 +786,7 @@ export default function SuperAdminPage() {
                                 ? t("superAdmin.users.deactivate")
                                 : t("superAdmin.users.reactivate")}
                             </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
                       ))
@@ -866,11 +853,13 @@ export default function SuperAdminPage() {
                   {reviewing.moderationRevision && reviewing.moderationStatus === "flagged" &&
                     <p className="text-sm text-muted-foreground">{copy.dismissContentInfo}</p>}
                   <div className="flex flex-wrap gap-2">
+                    {reviewing.moderationStatus === "scan_error" && reviewing.moderationRevision &&
+                      <Button variant="outline" disabled={retryScreeningMutation.isPending || moderationMutation.isPending || dismissFraudMutation.isPending} onClick={() => retryScreeningMutation.mutate(reviewing)}>{retryScreeningMutation.isPending ? copy.scanning : copy.retry}</Button>}
                     {reviewing.moderationRevision && ["flagged", "scan_error", "rejected"].includes(reviewing.moderationStatus) &&
-                      <Button disabled={moderationMutation.isPending || dismissFraudMutation.isPending} onClick={() => moderationMutation.mutate({uuid: reviewing.uuid, moderationStatus: "approved", moderationRevision: reviewing.moderationRevision})}>{reviewing.moderationStatus === "flagged" ? copy.dismissContent : copy.approve}</Button>}
+                      <Button disabled={retryScreeningMutation.isPending || moderationMutation.isPending || dismissFraudMutation.isPending} onClick={() => moderationMutation.mutate({uuid: reviewing.uuid, moderationStatus: "approved", moderationRevision: reviewing.moderationRevision})}>{reviewing.moderationStatus === "flagged" ? copy.dismissContent : copy.approve}</Button>}
                     {pendingFraudReports(reviewing.fraudCount, reviewing.fraudReviewedCount) > 0 &&
-                      <Button variant="outline" disabled={dismissFraudMutation.isPending || moderationMutation.isPending} onClick={() => dismissFraudMutation.mutate(reviewing)}>{copy.dismissFraud}</Button>}
-                    <Button variant="destructive" disabled={moderationMutation.isPending || dismissFraudMutation.isPending} onClick={() => moderationMutation.mutate({uuid: reviewing.uuid, moderationStatus: "rejected", moderationRevision: reviewing.moderationRevision, moderationReason: reviewReason})}>{copy.reject}</Button>
+                      <Button variant="outline" disabled={retryScreeningMutation.isPending || dismissFraudMutation.isPending || moderationMutation.isPending} onClick={() => dismissFraudMutation.mutate(reviewing)}>{copy.dismissFraud}</Button>}
+                    <Button variant="destructive" disabled={retryScreeningMutation.isPending || moderationMutation.isPending || dismissFraudMutation.isPending} onClick={() => moderationMutation.mutate({uuid: reviewing.uuid, moderationStatus: "rejected", moderationRevision: reviewing.moderationRevision, moderationReason: reviewReason})}>{copy.reject}</Button>
                   </div>
                 </>}
               </DialogContent>

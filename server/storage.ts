@@ -458,6 +458,11 @@ export interface IStorage {
       email: string;
       role: string;
       agency: string | null;
+      agencyId: number | null;
+      agencyRole: string | null;
+      network: string | null;
+      networkId: number | null;
+      hasPassword: boolean;
       status: "active" | "inactive";
       lastLoginAt: Date | null;
       kind: "agent" | "client";
@@ -2925,6 +2930,7 @@ export class DatabaseStorage implements IStorage {
 
   async createPasswordResetToken(data: InsertPasswordResetToken): Promise<PasswordResetToken> {
     return await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`password-reset:${data.userType}:${data.userId}`}))`);
       await tx
         .delete(passwordResetTokens)
         .where(
@@ -4831,6 +4837,11 @@ export class DatabaseStorage implements IStorage {
       email: string;
       role: string;
       agency: string | null;
+      agencyId: number | null;
+      agencyRole: string | null;
+      network: string | null;
+      networkId: number | null;
+      hasPassword: boolean;
       status: "active" | "inactive";
       lastLoginAt: Date | null;
       kind: "agent" | "client";
@@ -4849,6 +4860,7 @@ export class DatabaseStorage implements IStorage {
       WITH agent_agency AS (
         SELECT DISTINCT ON (aa.agent_id)
           aa.agent_id,
+          aa.agency_id,
           ag.agency_name,
           aa.role AS agency_role
         FROM agency_agents aa
@@ -4869,14 +4881,21 @@ export class DatabaseStorage implements IStorage {
             WHEN a.agent_type = 'super_admin' THEN 'super_admin'
             WHEN a.agent_type = 'network_admin' THEN 'network_admin'
             WHEN aa.agency_role = 'admin' THEN 'agency_admin'
-            ELSE 'agent'
+            WHEN aa.agency_role = 'member' THEN 'agency_member'
+            ELSE 'independent'
           END AS role,
           aa.agency_name AS agency,
+          aa.agency_id,
+          aa.agency_role,
+          n.name AS network,
+          a.network_id,
+          COALESCE(a.password ~ '^[a-fA-F0-9]{32}:[a-fA-F0-9]{128}$', false) AS has_password,
           CASE WHEN a.is_active THEN 'active' ELSE 'inactive' END AS status,
           a.last_login_at AS last_login_at,
           'agent' AS kind
         FROM agents a
         LEFT JOIN agent_agency aa ON aa.agent_id = a.id
+        LEFT JOIN networks n ON n.id = a.network_id
         WHERE a.deleted_at IS NULL
 
         UNION ALL
@@ -4890,6 +4909,11 @@ export class DatabaseStorage implements IStorage {
           c.email,
           'client' AS role,
           aa.agency_name AS agency,
+          aa.agency_id,
+          NULL::text AS agency_role,
+          NULL::text AS network,
+          NULL::integer AS network_id,
+          COALESCE(c.password ~ '^[a-fA-F0-9]{32}:[a-fA-F0-9]{128}$', false) AS has_password,
           CASE WHEN c.is_active THEN 'active' ELSE 'inactive' END AS status,
           c.last_login_at AS last_login_at,
           'client' AS kind
@@ -4938,6 +4962,11 @@ export class DatabaseStorage implements IStorage {
       email: string;
       role: string;
       agency: string | null;
+      agency_id: number | null;
+      agency_role: string | null;
+      network: string | null;
+      network_id: number | null;
+      has_password: boolean;
       status: "active" | "inactive";
       last_login_at: Date | string | null;
       kind: "agent" | "client";
@@ -4953,6 +4982,11 @@ export class DatabaseStorage implements IStorage {
         email: row.email,
         role: row.role,
         agency: row.agency,
+        agencyId: row.agency_id,
+        agencyRole: row.agency_role,
+        network: row.network,
+        networkId: row.network_id,
+        hasPassword: row.has_password,
         status: row.status,
         lastLoginAt: row.last_login_at ? new Date(row.last_login_at) : null,
         kind: row.kind,

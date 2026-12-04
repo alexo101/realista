@@ -161,11 +161,17 @@ function getFrontendUrl(): string {
   return 'https://realista.homes';
 }
 
-export async function sendPasswordResetEmail(to: string, name: string | null | undefined, token: string): Promise<boolean> {
+export async function sendPasswordResetEmail(to: string, name: string | null | undefined, token: string, language: "es" | "en" | "fr" | "it" = "es"): Promise<boolean> {
   try {
     const { client, fromEmail } = await getUncachableResendClient();
     const resetUrl = `${getFrontendUrl()}/restablecer-contrasena/${encodeURIComponent(token)}`;
-    const greeting = name ? `Hola ${name},` : "Hola,";
+    const copy = {
+      es: { greeting: "Hola", title: "Restablece tu contraseña", intro: "Hemos recibido una solicitud para crear una nueva contraseña para tu cuenta de Realista.", expiry: "Este enlace será válido durante 60 minutos y solo puede utilizarse una vez.", team: "El equipo de Realista" },
+      en: { greeting: "Hello", title: "Reset your password", intro: "A request was made to create a new password for your Realista account.", expiry: "This link is valid for 60 minutes and can only be used once.", team: "The Realista team" },
+      fr: { greeting: "Bonjour", title: "Réinitialisez votre mot de passe", intro: "Une demande de nouveau mot de passe a été faite pour votre compte Realista.", expiry: "Ce lien est valable 60 minutes et ne peut être utilisé qu'une seule fois.", team: "L'équipe Realista" },
+      it: { greeting: "Ciao", title: "Reimposta la password", intro: "È stata richiesta una nuova password per il tuo account Realista.", expiry: "Questo link è valido per 60 minuti e può essere utilizzato una sola volta.", team: "Il team Realista" },
+    }[language];
+    const greeting = name ? `${copy.greeting} ${name},` : `${copy.greeting},`;
     const htmlContent = `
       <!DOCTYPE html>
       <html>
@@ -174,17 +180,17 @@ export async function sendPasswordResetEmail(to: string, name: string | null | u
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
       </head>
       <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
-        <h1 style="color: #2563eb;">Restablece tu contraseña</h1>
+        <h1 style="color: #2563eb;">${copy.title}</h1>
         <p>${greeting}</p>
-        <p>Hemos recibido una solicitud para crear una nueva contraseña para tu cuenta de Realista.</p>
+        <p>${copy.intro}</p>
         <div style="margin: 30px 0;">
           <a href="${resetUrl}"
              style="background-color: #2563eb; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;">
-            Restablecer contraseña
+            ${copy.title}
           </a>
         </div>
-        <p style="color: #666; font-size: 14px;">Este enlace será válido durante 60 minutos y solo puede utilizarse una vez.</p>
-        <p style="margin-top: 30px;">El equipo de Realista</p>
+        <p style="color: #666; font-size: 14px;">${copy.expiry}</p>
+        <p style="margin-top: 30px;">${copy.team}</p>
       </body>
       </html>
     `;
@@ -192,7 +198,7 @@ export async function sendPasswordResetEmail(to: string, name: string | null | u
     const { data, error } = await client.emails.send({
       from: `Realista <${fromEmail}>`,
       to: [to],
-      subject: "Restablece tu contraseña de Realista",
+      subject: `${copy.title} · Realista`,
       html: htmlContent,
     });
 
@@ -213,7 +219,7 @@ export async function sendProvisionWelcomeEmail(
   to: string,
   name: string,
   token: string,
-  language: "es" | "en" | "fr",
+  language: "es" | "en" | "fr" | "it",
   profile: "agency" | "agent" | "network",
 ): Promise<boolean> {
   try {
@@ -243,6 +249,14 @@ export async function sendProvisionWelcomeEmail(
         intro: `Votre accès professionnel gratuit (${profile}) est prêt.`,
         action: "Activer mon compte",
         expiry: "Ce lien est valable pendant 7 jours et ne peut être utilisé qu'une seule fois.",
+      },
+      it: {
+        subject: "Il tuo accesso professionale a Realista è pronto",
+        title: "Benvenuto su Realista",
+        greeting: `Ciao ${name},`,
+        intro: `Il tuo accesso professionale gratuito (${profile}) è pronto.`,
+        action: "Attiva il mio account",
+        expiry: "Questo link è valido per 7 giorni e può essere utilizzato una sola volta.",
       },
     }[language];
     const htmlContent = `

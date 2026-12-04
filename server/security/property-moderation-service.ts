@@ -46,8 +46,9 @@ export async function runPropertyModeration(snapshot: Property): Promise<Propert
       moderationStatus: decision.flagged ? "flagged" : "approved",
       moderationFlaggedItems: decision.flaggedItems,
       moderationReason: decision.flagged ? "possible_explicit_content" : null,
+      moderationScanStartedAt: null,
       isActive: !decision.flagged && snapshot.moderationRequestedActive === true,
-    }).where(and(eq(properties.uuid, snapshot.uuid), eq(properties.moderationRevision, snapshot.moderationRevision))).returning();
+    }).where(and(eq(properties.uuid, snapshot.uuid), eq(properties.moderationRevision, snapshot.moderationRevision), eq(properties.moderationStatus, "scanning"))).returning();
     cache.clearPropertyCaches();
     return updated || (await db.query.properties.findFirst({ where: eq(properties.uuid, snapshot.uuid) }))!;
   } catch (error) {
@@ -55,8 +56,9 @@ export async function runPropertyModeration(snapshot: Property): Promise<Propert
     const [updated] = await db.update(properties).set({
       moderationStatus: "scan_error",
       moderationReason: "screening_unavailable",
+      moderationScanStartedAt: null,
       isActive: false,
-    }).where(and(eq(properties.uuid, snapshot.uuid), eq(properties.moderationRevision, snapshot.moderationRevision))).returning();
+    }).where(and(eq(properties.uuid, snapshot.uuid), eq(properties.moderationRevision, snapshot.moderationRevision), eq(properties.moderationStatus, "scanning"))).returning();
     cache.clearPropertyCaches();
     return updated || (await db.query.properties.findFirst({ where: eq(properties.uuid, snapshot.uuid) }))!;
   }

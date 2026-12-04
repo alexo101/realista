@@ -36,11 +36,11 @@ export interface AuthorizeOptions {
   allowAgencyClaimOwner?: (req: Request) => number | null | undefined | Promise<number | null | undefined>;
 }
 
-export const requireAuth = (
+export const requireAuth = async (
   req: Request,
   res: Response,
   next: NextFunction
-): void => {
+): Promise<void> => {
   const sessionUser = (req as any).session?.user as SessionUser | undefined;
 
   if (!sessionUser) {
@@ -48,8 +48,36 @@ export const requireAuth = (
     return;
   }
 
-  req.user = sessionUser;
-  next();
+  try {
+    if (!sessionUser.isClient) {
+      const { storage } = await import("../storage");
+      const agent = await storage.getAgentById(sessionUser.id);
+      if (!agent || agent.isActive === false || agent.deletedAt) {
+        res.status(401).json({ message: "Autenticación requerida" });
+        return;
+      }
+      const role = await storage.getAgentRole(agent.id);
+      const agency = role.agencyId ? await storage.getAgencyById(role.agencyId) : undefined;
+      const network = agent.agentType === "network_admin" && agent.networkId
+        ? await storage.getNetworkById(agent.networkId) : undefined;
+      const networkId = network && !network.deletedAt ? network.id : null;
+      const activeAgency = agency && !agency.deletedAt ? agency : undefined;
+      req.user = {
+        ...sessionUser,
+        agentType: agent.agentType,
+        networkId,
+        agencyId: activeAgency?.id ?? null,
+        agencyName: activeAgency?.agencyName ?? null,
+        isAdmin: (!!activeAgency && role.role === "admin") || (agent.agentType === "network_admin" && !!networkId) || agent.agentType === "super_admin",
+      };
+    } else {
+      req.user = sessionUser;
+    }
+    next();
+  } catch (error) {
+    console.error("Error checking current account access:", error);
+    res.status(503).json({ message: "No se pudo comprobar el acceso" });
+  }
 };
 
 export const requireRole = (...roles: UserRole[]) => {

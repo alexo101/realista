@@ -102,4 +102,4 @@ export const cache = new MemoryCache(
 // Clean expired entries every 5 minutes
 setInterval(() => {
   cache.cleanExpired();
-}, 5 * 60 * 1000);
+}, 5 * 60 * 1000).unref();
