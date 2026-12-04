@@ -5532,20 +5532,23 @@ Gracias!
   });
 
   // Update property with new image URL after upload
-  app.put("/api/properties/:id/add-image", async (req, res) => {
+  app.put("/api/properties/:id/add-image", requireAuth, requireAgentUser, requireCsrfForStateChange, async (req, res) => {
     try {
       const propertyId = req.params.id;
       const { imageURL } = req.body;
       
-      if (!imageURL) {
+      if (typeof imageURL !== "string" || !imageURL.trim()) {
         return res.status(400).json({ error: "imageURL is required" });
       }
 
-      // Get current property
-      const property = await storage.getProperty(propertyId);
-      if (!property) {
+      const access = await userCanManageProperty(req.user, propertyId);
+      if (!access.property) {
         return res.status(404).json({ error: "Property not found" });
       }
+      if (!access.allowed) {
+        return res.status(403).json({ error: "Not authorized to modify this property" });
+      }
+      const property = access.property;
 
       // Add the new image URL to the imageUrls array
       const currentImageUrls = property.imageUrls || [];
