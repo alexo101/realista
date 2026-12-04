@@ -44,18 +44,6 @@ export const networks = pgTable("networks", {
   city: text("city"),
   country: text("country"),
   socialMedia: jsonb("social_media"), // Social media links
-  // Billing mode: "network" = network pays for all agencies, "agency" = each agency pays individually
-  billingMode: text("billing_mode").notNull().default("agency"), // "network" or "agency"
-  // Network-level subscription (when billingMode = "network")
-  subscriptionPlan: text("subscription_plan"), // "red_agencias"
-  isYearlyBilling: boolean("is_yearly_billing").default(false),
-  // Limits (apply when billingMode = "network")
-  agenciesLimit: integer("agencies_limit"), // Max agencies in network
-  totalSeatsLimit: integer("total_seats_limit"), // Total agents across all agencies
-  totalActivePropertiesLimit: integer("total_active_properties_limit"), // Total properties across all agencies
-  // Stripe integration fields
-  stripeCustomerId: text("stripe_customer_id"),
-  stripeSubscriptionId: text("stripe_subscription_id"),
   // Soft delete support
   deletedAt: timestamp("deleted_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -71,7 +59,7 @@ export const insertNetworkSchema = createInsertSchema(networks).omit({
 export type Network = typeof networks.$inferSelect;
 export type InsertNetwork = z.infer<typeof insertNetworkSchema>;
 
-// Agency table with agency-level subscription
+// Agency table
 export const agencies = pgTable("agencies", {
   id: serial("id").primaryKey(),
   uuid: uuid("uuid").notNull().unique().defaultRandom(), // Public-facing UUID for security
@@ -91,20 +79,6 @@ export const agencies = pgTable("agencies", {
   agencySocialMedia: jsonb("agency_social_media"),
   // Network affiliation (nullable - agencies can be independent or part of a network)
   networkId: integer("network_id").references(() => networks.id, { onDelete: "set null" }),
-  // Agency-level subscription (NOT tied to individual agent)
-  // Note: When agency belongs to a network with billingMode="network", this is inherited from network
-  subscriptionPlan: text("subscription_plan"), // "basica", "pequeña", "mediana", "lider"
-  isYearlyBilling: boolean("is_yearly_billing").default(false),
-  seatsLimit: integer("seats_limit"), // Max agents based on plan
-  activePropertiesLimit: integer("active_properties_limit"), // Max active properties based on plan
-  // Paused subscription tracking (when joining a network-billed franchise)
-  pausedSubscriptionPlan: text("paused_subscription_plan"),
-  pausedIsYearlyBilling: boolean("paused_is_yearly_billing"),
-  pausedAt: timestamp("paused_at"),
-  // Stripe integration fields
-  stripeCustomerId: text("stripe_customer_id"), // Stripe customer ID for billing
-  stripeSubscriptionId: text("stripe_subscription_id"), // Current active subscription ID
-  subscriptionStartDate: timestamp("subscription_start_date"), // When the current subscription started (for renewal calculation)
   // Super Admin section visibility overrides; missing keys mean ON
   sectionVisibility: jsonb("section_visibility")
     .$type<StoredSectionVisibility>()
@@ -143,17 +117,6 @@ export const agents = pgTable("agents", {
   agentType: text("agent_type").notNull().default("independent"),
   // Network admin affiliation (only for network_admin type)
   networkId: integer("network_id").references(() => networks.id, { onDelete: "set null" }),
-  // Personal subscription (ONLY active for independent agents)
-  subscriptionPlan: text("subscription_plan"), // "basica", "pequeña", "mediana", "lider"
-  isYearlyBilling: boolean("is_yearly_billing").default(false),
-  // Paused subscription tracking (when joining agency)
-  pausedSubscriptionPlan: text("paused_subscription_plan"),
-  pausedIsYearlyBilling: boolean("paused_is_yearly_billing"),
-  pausedAt: timestamp("paused_at"),
-  // Stripe integration fields (for independent agents only)
-  stripeCustomerId: text("stripe_customer_id"), // Stripe customer ID for billing
-  stripeSubscriptionId: text("stripe_subscription_id"), // Current active subscription ID
-  subscriptionStartDate: timestamp("subscription_start_date"), // When the current subscription started (for renewal calculation)
   // Invitation tracking (for agents invited to join agencies)
   invitationStatus: text("invitation_status"), // "pending" or "active" (null for non-invited agents)
   invitationToken: text("invitation_token"), // Token for validating invitation acceptance
@@ -591,10 +554,6 @@ export type AgencyDTO = {
   agencySupportedLanguages: string[] | null;
   agencyWebsite: string | null;
   agencySocialMedia: any;
-  subscriptionPlan: string | null;
-  isYearlyBilling: boolean | null;
-  seatsLimit: number | null;
-  activePropertiesLimit: number | null;
   deletedAt: Date | null;
   createdAt: Date;
   reviewCount?: number;
@@ -826,27 +785,6 @@ export const insertAgentFavoritePropertySchema = createInsertSchema(agentFavorit
 export type AgentFavoriteProperty = typeof agentFavoriteProperties.$inferSelect;
 export type InsertAgentFavoriteProperty = z.infer<typeof insertAgentFavoritePropertySchema>;
 
-// Subscription events audit table - tracks all subscription state changes
-export const subscriptionEvents = pgTable("subscription_events", {
-  id: serial("id").primaryKey(),
-  entityType: text("entity_type").notNull(), // "agency" or "agent"
-  entityId: integer("entity_id").notNull(), // Agency ID or Agent ID
-  eventType: text("event_type").notNull(), // "created", "paused", "resumed", "cancelled", "plan_changed", "admin_transferred"
-  previousState: jsonb("previous_state"), // State before change
-  newState: jsonb("new_state"), // State after change
-  triggeredBy: integer("triggered_by"), // Agent ID who triggered the change
-  reason: text("reason"), // Human-readable reason
-  metadata: jsonb("metadata"), // Additional context (seat count, transfer details, etc.)
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
-
-export const insertSubscriptionEventSchema = createInsertSchema(subscriptionEvents).omit({
-  id: true,
-  createdAt: true,
-});
-export type SubscriptionEvent = typeof subscriptionEvents.$inferSelect;
-export type InsertSubscriptionEvent = z.infer<typeof insertSubscriptionEventSchema>;
-
 // Short-lived, single-use password reset tokens. The raw token is only
 // included in the reset email; the database stores its SHA-256 hash.
 export const passwordResetTokens = pgTable("password_reset_tokens", {
@@ -980,44 +918,6 @@ export const insertAgentInvitationSchema = createInsertSchema(agentInvitations).
 });
 export type AgentInvitation = typeof agentInvitations.$inferSelect;
 export type InsertAgentInvitation = z.infer<typeof insertAgentInvitationSchema>;
-
-// Subscription plan limits configuration
-// Note: null = unlimited
-export const SUBSCRIPTION_LIMITS = {
-  basica: {
-    seats: 1,
-    activeProperties: 2,
-    reviewRequests: 0, // No review requests allowed
-  },
-  pequeña: {
-    seats: 2,
-    activeProperties: 10,
-    reviewRequests: null, // null = unlimited
-  },
-  mediana: {
-    seats: 6,
-    activeProperties: 30,
-    reviewRequests: null, // null = unlimited
-  },
-  lider: {
-    seats: null, // null = unlimited
-    activeProperties: null, // null = unlimited
-    reviewRequests: null, // null = unlimited
-  },
-} as const;
-
-// Network subscription plan limits
-export const NETWORK_SUBSCRIPTION_LIMITS = {
-  red_agencias: {
-    agencies: null, // null = unlimited agencies
-    totalSeats: null, // null = unlimited total agents across all agencies
-    totalActiveProperties: null, // null = unlimited total properties
-    reviewRequests: null, // null = unlimited
-  },
-} as const;
-
-export type SubscriptionPlan = keyof typeof SUBSCRIPTION_LIMITS;
-export type NetworkSubscriptionPlan = keyof typeof NETWORK_SUBSCRIPTION_LIMITS;
 
 // Property Management Tables
 
