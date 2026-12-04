@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2 } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 import { Link } from "wouter";
 import { ClaimProfileSection } from "@/components/ClaimProfileSection";
 import { Footer } from "@/components/Footer";
@@ -26,12 +26,6 @@ export default function RealistaPro() {
             {t("claim.free_notice")}
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
-            <a href="#reclamar-perfil">
-              <Button>
-                {t("claim.cta")}
-                <ArrowRight className="ml-2 h-4 w-4" />
-              </Button>
-            </a>
             <Link href="/iniciar-sesion">
               <Button variant="outline">{t("claim.login_cta")}</Button>
             </Link>
