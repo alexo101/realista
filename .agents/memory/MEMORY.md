@@ -7,3 +7,4 @@
 - [Headless browser targets](headless-browser-targets.md) — Chrome debugging can list extension pages before the application page.
 - [Property moderation policy](property-moderation-policy.md) — automatically scan listings; hold flagged properties for review and tell the agent.
 - [Property screening service](property-screening-service.md) — the current AI integration does not support the dedicated moderation endpoint.
+- [Image parser override](image-parser-override.md) — retain the PowerPoint image parser security override until its parent dependency ships a patched release.

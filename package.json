@@ -13,7 +13,7 @@
     "db:migrate": "drizzle-kit migrate"
   },
   "dependencies": {
-    "@google-cloud/storage": "^7.17.1",
+    "@google-cloud/storage": "^7.22.0",
     "@hookform/resolvers": "^3.9.1",
     "@jridgewell/trace-mapping": "^0.3.25",
     "@neondatabase/serverless": "^0.10.4",
@@ -51,7 +51,7 @@
     "@types/lodash.debounce": "^4.0.9",
     "@types/memoizee": "^0.4.12",
     "@types/multer": "^2.0.0",
-    "@types/nodemailer": "^6.4.17",
+    "@types/nodemailer": "^8.0.2",
     "@types/sharp": "^0.31.1",
     "browser-image-compression": "^2.0.2",
     "class-variance-authority": "^0.7.0",
@@ -75,7 +75,7 @@
     "memoizee": "^0.4.17",
     "memorystore": "^1.6.7",
     "multer": "^2.0.2",
-    "nodemailer": "^6.10.0",
+    "nodemailer": "^10.6.3",
     "openai": "^5.23.2",
     "openid-client": "^6.6.3",
     "passport": "^0.7.0",
@@ -123,6 +123,11 @@
     "tsx": "^4.19.1",
     "typescript": "5.6.3",
     "vite": "^5.4.14"
+  },
+  "overrides": {
+    "pptxgenjs": {
+      "image-size": "2.1.0"
+    }
   },
   "optionalDependencies": {
     "bufferutil": "^4.0.8"
