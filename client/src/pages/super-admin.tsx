@@ -19,6 +19,7 @@ import { SectionVisibilityManager } from "@/components/SectionVisibilityManager"
 import { moderationCopy } from "@/components/PropertyModerationNotice";
 import { pendingFraudReports } from "@shared/fraud-report-review";
 import { ActionHistory, UserAccessActions, type AccessUser } from "@/components/SuperAdminAccessTools";
+import { ArchiveAgencyAction } from "@/components/ArchiveAgencyAction";
 
 type DashboardStats = {
   totalUsers: number;
@@ -550,6 +551,7 @@ export default function SuperAdminPage() {
                       <TableHead>{t("superAdmin.table.admin")}</TableHead>
                       <TableHead>{t("superAdmin.table.agents")}</TableHead>
                       <TableHead>{t("superAdmin.table.properties")}</TableHead>
+                      <TableHead>{t("superAdmin.table.actions")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -557,7 +559,7 @@ export default function SuperAdminPage() {
                       !agenciesQueryResult.isLoading &&
                       !agenciesQueryResult.isError ? (
                       <TableRow>
-                        <TableCell colSpan={5} className="text-center text-muted-foreground">
+                        <TableCell colSpan={6} className="text-center text-muted-foreground">
                           {t("superAdmin.empty")}
                         </TableCell>
                       </TableRow>
@@ -569,6 +571,7 @@ export default function SuperAdminPage() {
                           <TableCell>{agency.adminEmail || "-"}</TableCell>
                           <TableCell>{agency.agentCount}</TableCell>
                           <TableCell>{agency.activeProperties}</TableCell>
+                          <TableCell><ArchiveAgencyAction agency={agency} /></TableCell>
                         </TableRow>
                       ))
                     )}

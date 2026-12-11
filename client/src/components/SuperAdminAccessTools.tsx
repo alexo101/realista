@@ -80,6 +80,7 @@ const roleKeys: Record<string, string> = {
 };
 
 const actionNames: Record<string, Record<"en" | "es" | "fr" | "it", string>> = {
+  agency_archived: { en: "Archived agency", es: "Archivó una agencia", fr: "Agence archivée", it: "Agenzia archiviata" },
   user_role_update: { en: "Changed account access", es: "Cambió el acceso de una cuenta", fr: "Accès d'un compte modifié", it: "Accesso di un account modificato" },
   user_status_update: { en: "Changed account status", es: "Cambió el estado de una cuenta", fr: "Statut d'un compte modifié", it: "Stato di un account modificato" },
   account_recovery_email: { en: "Sent an access email", es: "Envió un email de acceso", fr: "Email d'accès envoyé", it: "Email di accesso inviata" },

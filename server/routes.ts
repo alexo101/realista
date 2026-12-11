@@ -671,6 +671,39 @@ async function compressImageToTarget(
 export async function registerRoutes(app: Express): Promise<Server> {
   registerClaimRoutes(app, { ensureCsrfToken, requireCsrfForStateChange });
 
+  // Archived agencies and their listings remain in the database but are not
+  // available through public or operational routes, even with a stale session.
+  app.use("/api/agencies/:identifier", async (req, res, next) => {
+    if (req.method === "DELETE" && (req.path === "/" || req.path === "")) return next();
+    try {
+      const identifier = req.params.identifier;
+      const condition = /^\d+$/.test(identifier)
+        ? eq(agencyTable.id, Number(identifier))
+        : eq(agencyTable.slug, identifier);
+      const [agency] = await db.select({ deletedAt: agencyTable.deletedAt }).from(agencyTable).where(condition);
+      if (agency?.deletedAt) return res.status(404).json({ message: "Agencia no encontrada" });
+      next();
+    } catch (error) {
+      console.error("Error checking archived agency:", error);
+      res.status(503).json({ message: "No se pudo comprobar la agencia" });
+    }
+  });
+  app.use("/api/properties/:identifier", async (req, res, next) => {
+    try {
+      const identifier = req.params.identifier;
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(identifier);
+      const condition = isUuid ? eq(propertyTable.uuid, identifier) : eq(propertyTable.slug, identifier);
+      const [row] = await db.select({ deletedAt: agencyTable.deletedAt })
+        .from(propertyTable).innerJoin(agencyTable, eq(propertyTable.agencyId, agencyTable.id))
+        .where(condition);
+      if (row?.deletedAt) return res.status(404).json({ message: "Propiedad no encontrada" });
+      next();
+    } catch (error) {
+      console.error("Error checking archived property agency:", error);
+      res.status(503).json({ message: "No se pudo comprobar la propiedad" });
+    }
+  });
+
   // Auth
 
   const SUPER_ADMIN_PERMISSION_MATRIX = {
@@ -3296,27 +3329,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const queryString = new URLSearchParams(updatedQuery as Record<string, string>).toString();
       debugLog('Search agencies queryString:', queryString);
       
-      // Check cache for agencies search
-      const agenciesCacheKey = `agencies_search:${queryString}`;
-      let agencies = cache.get(agenciesCacheKey);
-      
-      if (!agencies) {
-        debugLog('Cache miss for agencies search, querying database');
-        agencies = await storage.searchAgencies(queryString);
-        // Cache agencies for 10 minutes for faster tab switching
-        cache.set(agenciesCacheKey, agencies, 600);
-      } else {
-        debugLog('Cache hit for agencies search');
-      }
+      // Check the database on every request so archives are honored across
+      // processes, rather than serving a stale process-local search cache.
+      const agencies = await storage.searchAgencies(queryString);
 
       // Procesamos los resultados para asegurar que se usen las propiedades correctas
       const processedResults = agencies.map(agency => {
         return {
           ...agency,
-          // Usamos el avatar del administrador
-          avatar: agency.avatar,
-          // Usamos la descripción del agente
-          description: agency.description
+          avatar: agency.agencyLogo,
+          description: agency.agencyDescription
         };
       });
 
@@ -3328,7 +3350,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         debugLog(`Processing agency ${agency.id} (${agency.agencyName}):`);
 
         // Get the agency neighborhoods from the standardized field
-        const rawNeighborhoods = agency.agencyInfluenceNeighborhoods;
+        const rawNeighborhoods: unknown = agency.agencyInfluenceNeighborhoods;
         debugLog('- Original neighborhoods:', rawNeighborhoods);
         debugLog('- Type of neighborhoods:', typeof rawNeighborhoods);
 
@@ -3357,7 +3379,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
             debugLog('- Parsed neighborhoods into array:', neighborhoodsArray);
           } catch (e) {
-            debugLog('- Failed to parse neighborhoods:', e.message);
+            debugLog('- Failed to parse neighborhoods:', e instanceof Error ? e.message : String(e));
             neighborhoodsArray = [];
           }
         } else if (Array.isArray(rawNeighborhoods)) {
@@ -4742,6 +4764,9 @@ Gracias!
     async (req, res) => {
     try {
       const id = parseInt(req.params.id);
+      if (!Number.isSafeInteger(id) || id < 1 || !await storage.getAgencyById(id)) {
+        return res.status(404).json({ message: "Agencia no encontrada" });
+      }
       const parsed = updateAgencyProfileSchema.safeParse(req.body);
       if (!parsed.success) {
         return res.status(400).json({
@@ -4759,17 +4784,42 @@ Gracias!
     }
   });
 
-  app.delete("/api/admin/agencies/:id", async (req, res) => {
-    try {
-      const id = parseInt(req.params.id);
-      console.log(`Deleting agency ${id}`);
-      await storage.deleteAgency(id);
-      res.status(200).json({ message: "Agency deleted successfully" });
-    } catch (error) {
-      console.error('Error deleting agency:', error);
-      res.status(500).json({ message: "Failed to delete agency" });
+  const archiveAgency = async (req: Request, res: Response) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1 || typeof req.body?.confirmAgencyName !== "string") {
+      return res.status(400).json({ message: "Confirma el nombre de la agencia" });
     }
-  });
+    try {
+      const result = await db.transaction(async tx => {
+        const [agency] = await tx.select().from(agencyTable).where(eq(agencyTable.id, id)).for("update");
+        if (!agency) return "not_found" as const;
+        if (agency.deletedAt) return "archived" as const;
+        if (req.body.confirmAgencyName !== agency.agencyName) return "mismatch" as const;
+        await tx.update(agencyTable).set({ deletedAt: new Date() }).where(eq(agencyTable.id, id));
+        await tx.execute(sql`DELETE FROM "session"
+          WHERE sess->'user'->>'isClient' = 'false'
+            AND sess->'user'->>'id' IN (
+              SELECT agent_id::text FROM agency_agents
+              WHERE agency_id = ${id} AND left_at IS NULL AND agent_id <> ${req.user!.id}
+            )`);
+        await tx.insert(adminAuditLogs).values({
+          actorId: req.user!.id, actorEmail: req.user!.email, action: "agency_archived",
+          targetType: "agency", targetId: String(id),
+          beforeState: { isActive: true }, afterState: { isActive: false },
+          metadata: { source: "super_admin" },
+        });
+        return "ok" as const;
+      });
+      if (result === "not_found") return res.status(404).json({ message: "Agencia no encontrada" });
+      if (result === "archived") return res.status(409).json({ message: "La agencia ya está archivada" });
+      if (result === "mismatch") return res.status(400).json({ message: "El nombre no coincide" });
+      return res.json({ archived: true });
+    } catch (error) {
+      console.error("Error archiving agency:", error);
+      return res.status(500).json({ message: "No se pudo archivar la agencia" });
+    }
+  };
+  app.delete("/api/admin/agencies/:id", requireAuth, requireSuperAdmin, requireCsrfForStateChange, archiveAgency);
 
   // Rutas para gestión multi-agencia desde el frontend
   app.get("/api/agencies", requireAuth, authorize({ allowAdmin: true }), async (req, res) => {
@@ -4844,26 +4894,7 @@ Gracias!
     }
   });
 
-  app.delete("/api/agencies/:id",
-    requireAuth,
-    authorize({
-      custom: async (user, req) => {
-        const agencyId = parseInt(req.params.id);
-        const agency = await storage.getAgency(agencyId);
-        return agency !== undefined && isAgencyAdmin(user, agencyId);
-      }
-    }),
-    async (req, res) => {
-    try {
-      const id = parseInt(req.params.id);
-      console.log(`Deleting agency ${id}`);
-      await storage.deleteAgency(id);
-      res.status(200).json({ message: "Agency deleted successfully" });
-    } catch (error) {
-      console.error('Error deleting agency:', error);
-      res.status(500).json({ message: "Failed to delete agency" });
-    }
-  });
+  app.delete("/api/agencies/:id", requireAuth, requireSuperAdmin, requireCsrfForStateChange, archiveAgency);
 
   // API para gestionar agentes en agencias
   app.get("/api/agency-agents/:agencyId", async (req, res) => {
@@ -6511,7 +6542,7 @@ Gracias!
       
       let slug = baseSlug;
       let counter = 1;
-      while (await storage.getAgencyBySlug(slug)) {
+      while ((await db.select({ id: agencyTable.id }).from(agencyTable).where(eq(agencyTable.slug, slug))).length > 0) {
         slug = `${baseSlug}-${counter}`;
         counter++;
       }

@@ -197,6 +197,8 @@ export const isAgencyAdmin = (user: SessionUser, agencyId: number): boolean => {
 /** True when the user holds the verified ownership claim for the agency. */
 export const isAgencyClaimOwner = async (user: SessionUser, agencyId: number): Promise<boolean> => {
   if (user.isClient) return false;
+  const { storage } = await import("../storage");
+  if (!await storage.getAgencyById(agencyId)) return false;
   const { ownsAgencyClaim } = await import("../services/profileClaimStore");
   return ownsAgencyClaim("agent", user.id, agencyId);
 };

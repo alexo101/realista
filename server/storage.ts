@@ -145,6 +145,12 @@ export type EffectiveSectionVisibility = {
   agencyRole: string | null;
 };
 
+/** Public and operational listing queries must not surface an archived agency. */
+const activePropertyAgency = sql`(${properties.agencyId} IS NULL OR EXISTS (
+  SELECT 1 FROM agencies AS visible_agency
+  WHERE visible_agency.id = ${properties.agencyId} AND visible_agency.deleted_at IS NULL
+))`;
+
 export type SectionVisibilityAgentRow = {
   id: number;
   name: string | null;
@@ -208,7 +214,6 @@ export interface IStorage {
   getAgenciesByAdmin(adminAgentId: number): Promise<Agency[]>; // Obtener todas las agencias de un administrador
   createAgency(agency: Partial<InsertAgency>): Promise<Agency>; // Crear una nueva agencia
   updateAgency(id: number, agency: Partial<InsertAgency>): Promise<Agency>; // Actualizar una agencia existente
-  deleteAgency(id: number): Promise<void>; // Eliminar una agencia
 
   // Agency Agents
   getAgencyAgents(agencyId: number): Promise<User[]>;
@@ -929,7 +934,7 @@ export class DatabaseStorage implements IStorage {
       debugLog(`Buscando agencias con params: showAll=${showAll}, agencyName=${agencyName}, neighborhoods=${neighborhoodsStr}, city=${city}`);
 
       // Collect all WHERE conditions first
-      const conditions: any[] = [];
+      const conditions: any[] = [isNull(agencies.deletedAt)];
 
       // Filter by city if provided
       if (city && city.trim() !== "") {
@@ -1191,7 +1196,7 @@ export class DatabaseStorage implements IStorage {
         networkId: agencies.networkId
       })
       .from(agencyAgents)
-      .leftJoin(agencies, eq(agencyAgents.agencyUuid, agencies.uuid))
+      .leftJoin(agencies, and(eq(agencyAgents.agencyUuid, agencies.uuid), isNull(agencies.deletedAt)))
       .where(
         and(
           eq(agencyAgents.agentUuid, agent.uuid),
@@ -1349,7 +1354,7 @@ export class DatabaseStorage implements IStorage {
     const [agency] = await db
       .select()
       .from(agencies)
-      .where(eq(agencies.id, id));
+      .where(and(eq(agencies.id, id), isNull(agencies.deletedAt)));
     
     if (!agency) return undefined;
 
@@ -1618,6 +1623,7 @@ export class DatabaseStorage implements IStorage {
             isNull(agencyAgents.leftAt)
           )
         )
+        .where(isNull(agencies.deletedAt))
         .orderBy(agencies.agencyName);
 
       console.log(`Found ${result.length} agencies for admin ${adminAgentId}`);
@@ -1659,7 +1665,7 @@ export class DatabaseStorage implements IStorage {
             isNull(agencyAgents.leftAt)
           )
         )
-        .where(eq(agencies.id, agencyId))
+        .where(and(eq(agencies.id, agencyId), isNull(agencies.deletedAt)))
         .limit(1);
 
       return result || null;
@@ -1751,7 +1757,7 @@ export class DatabaseStorage implements IStorage {
       const [updatedAgency] = await db
         .update(agencies)
         .set(updates)
-        .where(eq(agencies.id, id))
+        .where(and(eq(agencies.id, id), isNull(agencies.deletedAt)))
         .returning();
 
       if (!updatedAgency) {
@@ -1768,171 +1774,10 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
-  async deleteAgency(id: number): Promise<void> {
-    try {
-      console.log(`Hard deleting agency ${id} with cascade to admin agents and properties`);
-
-      // Verificamos que la agencia existe
-      const [agency] = await db
-        .select()
-        .from(agencies)
-        .where(eq(agencies.id, id));
-
-      if (!agency) {
-        throw new Error(`Agency with ID ${id} not found`);
-      }
-
-      // Get all ACTIVE admin agents linked to this agency
-      const adminAgents = await db
-        .select({ agentId: agencyAgents.agentId })
-        .from(agencyAgents)
-        .where(and(
-          eq(agencyAgents.agencyId, id),
-          eq(agencyAgents.role, 'admin'),
-          isNull(agencyAgents.leftAt)
-        ));
-
-      const adminAgentIds = adminAgents.map(a => a.agentId);
-      console.log(`Found ${adminAgentIds.length} admin agents to hard delete for agency ${id}`);
-
-      // Get all properties owned by this agency
-      const agencyProperties = await db
-        .select({ uuid: properties.uuid })
-        .from(properties)
-        .where(eq(properties.agencyId, id));
-
-      const propertyUuids = agencyProperties.map(p => p.uuid);
-      console.log(`Found ${propertyUuids.length} properties to delete for agency ${id}`);
-
-      // Use a transaction to ensure all operations succeed or fail together
-      await db.transaction(async (tx) => {
-        // 1. Delete all admin agents' related data
-        if (adminAgentIds.length > 0) {
-          // Delete admin agents' appointments
-          await tx
-            .delete(appointments)
-            .where(inArray(appointments.agentId, adminAgentIds));
-
-          // Delete admin agents' inquiries
-          await tx
-            .delete(inquiries)
-            .where(sql`${inquiries.agentId} IN (${sql.join(adminAgentIds.map((id) => sql`${id}`), sql`, `)})`);
-
-          // Delete admin agents' conversation messages
-          await tx
-            .delete(conversationMessages)
-            .where(and(
-              eq(conversationMessages.senderType, 'agent'),
-              inArray(conversationMessages.senderId, adminAgentIds)
-            ));
-
-          // Delete admin agents' pinned conversations
-          await tx
-            .delete(pinnedConversations)
-            .where(and(
-              eq(pinnedConversations.userType, 'agent'),
-              inArray(pinnedConversations.userId, adminAgentIds)
-            ));
-
-          // Delete admin agents' reviews
-          await tx
-            .delete(reviews)
-            .where(and(
-              eq(reviews.targetType, 'agent'),
-              inArray(reviews.targetId, adminAgentIds)
-            ));
-
-          // Delete admin agents' events
-          await tx
-            .delete(agentEvents)
-            .where(inArray(agentEvents.agentId, adminAgentIds));
-
-          // Delete admin agents' favorite relationships
-          await tx
-            .delete(clientFavoriteAgents)
-            .where(inArray(clientFavoriteAgents.agentId, adminAgentIds));
-
-          console.log(`Deleted related data for ${adminAgentIds.length} admin agents`);
-        }
-
-        // 2. Delete agency properties and their related data
-        if (propertyUuids.length > 0) {
-          // Delete property visit requests
-          await tx
-            .delete(propertyVisitRequests)
-            .where(inArray(propertyVisitRequests.propertyUuid, propertyUuids));
-
-          // Delete property favorites
-          await tx
-            .delete(clientFavoriteProperties)
-            .where(inArray(clientFavoriteProperties.propertyUuid, propertyUuids));
-
-          // Delete property fraud reports
-          await tx
-            .delete(fraudReports)
-            .where(inArray(fraudReports.propertyUuid, propertyUuids));
-
-          // Delete property inquiries
-          await tx
-            .delete(inquiries)
-            .where(inArray(inquiries.propertyUuid, propertyUuids));
-
-          // Delete properties
-          await tx
-            .delete(properties)
-            .where(inArray(properties.uuid, propertyUuids));
-
-          console.log(`Deleted ${propertyUuids.length} properties and their related data`);
-        }
-
-        // 3. Delete agency reviews
-        await tx
-          .delete(reviews)
-          .where(and(
-            eq(reviews.targetType, 'agency'),
-            eq(reviews.targetId, id)
-          ));
-
-        // 4. Delete agency favorites
-        await tx
-          .delete(clientFavoriteAgencies)
-          .where(eq(clientFavoriteAgencies.agencyId, id));
-
-        // 5. Delete all agency_agents relationships
-        await tx
-          .delete(agencyAgents)
-          .where(eq(agencyAgents.agencyId, id));
-
-        // 7. Delete admin agents
-        if (adminAgentIds.length > 0) {
-          await tx
-            .delete(agents)
-            .where(and(
-              inArray(agents.id, adminAgentIds),
-              eq(agents.agentType, 'agency_member')
-            ));
-          
-          console.log(`Hard deleted ${adminAgentIds.length} admin agents: ${adminAgentIds.join(', ')}`);
-        }
-
-        // 8. Finally, delete the agency itself
-        await tx
-          .delete(agencies)
-          .where(eq(agencies.id, id));
-      });
-
-      console.log(`Agency ${id}, its admin agents, and all related data deleted successfully`);
-    } catch (error) {
-      console.error("Error deleting agency:", error);
-      throw new Error(
-        `Failed to delete agency: ${error instanceof Error ? error.message : "Unknown error"}`,
-      );
-    }
-  }
-
   // Agency Agents
   async getAgencyAgents(agencyId: number): Promise<User[]> {
     try {
+      if (!await this.getAgencyById(agencyId)) return [];
       console.log(`Buscando agentes con agencyId = ${agencyId}`);
 
       // Select agents through the agency_agents junction table
@@ -2019,7 +1864,7 @@ export class DatabaseStorage implements IStorage {
   async createAgencyAgent(agentData: InsertAgencyAgent): Promise<AgencyAgent> {
     // Fetch UUIDs for agent and agency before inserting
     const [agent] = await db.select({ uuid: agents.uuid }).from(agents).where(eq(agents.id, agentData.agentId));
-    const [agency] = await db.select({ uuid: agencies.uuid }).from(agencies).where(eq(agencies.id, agentData.agencyId));
+    const [agency] = await db.select({ uuid: agencies.uuid }).from(agencies).where(and(eq(agencies.id, agentData.agencyId), isNull(agencies.deletedAt)));
     
     if (!agent) throw new Error('Agent not found');
     if (!agency) throw new Error('Agency not found');
@@ -2036,7 +1881,9 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteAgencyAgent(id: number): Promise<void> {
-    await db.delete(agencyAgents).where(eq(agencyAgents.id, id));
+    await db.delete(agencyAgents).where(and(eq(agencyAgents.id, id), sql`EXISTS (
+      SELECT 1 FROM agencies WHERE agencies.id = ${agencyAgents.agencyId} AND agencies.deleted_at IS NULL
+    )`));
   }
 
   async deleteAgencyAgentByAgencyAndAgent(agencyId: number, agentId: number): Promise<void> {
@@ -2047,6 +1894,7 @@ export class DatabaseStorage implements IStorage {
           eq(agencyAgents.agencyId, agencyId),
           eq(agencyAgents.agentId, agentId),
           isNull(agencyAgents.leftAt),
+          sql`EXISTS (SELECT 1 FROM agencies WHERE agencies.id = ${agencyAgents.agencyId} AND agencies.deleted_at IS NULL)`,
         ),
       );
   }
@@ -2138,6 +1986,7 @@ export class DatabaseStorage implements IStorage {
     const query = db
       .select()
       .from(properties)
+      .where(activePropertyAgency)
       .orderBy(sql`${properties.createdAt} DESC`)
       .limit(clampedLimit);
     return await query;
@@ -2147,7 +1996,7 @@ export class DatabaseStorage implements IStorage {
     const [property] = await db
       .select()
       .from(properties)
-      .where(eq(properties.uuid, uuid));
+      .where(and(eq(properties.uuid, uuid), activePropertyAgency));
     return property;
   }
 
@@ -2155,7 +2004,7 @@ export class DatabaseStorage implements IStorage {
     const [property] = await db
       .select()
       .from(properties)
-      .where(eq(properties.uuid, uuid));
+      .where(and(eq(properties.uuid, uuid), activePropertyAgency));
     return property;
   }
 
@@ -2163,7 +2012,7 @@ export class DatabaseStorage implements IStorage {
     const [property] = await db
       .select()
       .from(properties)
-      .where(eq(properties.slug, slug));
+      .where(and(eq(properties.slug, slug), activePropertyAgency));
     return property;
   }
 
@@ -2204,7 +2053,7 @@ export class DatabaseStorage implements IStorage {
           availabilityDate: properties.availabilityDate,
         })
         .from(properties)
-        .where(eq(properties.isActive, true))
+        .where(and(eq(properties.isActive, true), activePropertyAgency))
         .orderBy(desc(properties.viewCount));
 
       // Si se especifica un tipo de operación, añadir el filtro
@@ -2215,6 +2064,7 @@ export class DatabaseStorage implements IStorage {
         query = query.where(
           and(
             eq(properties.isActive, true),
+            activePropertyAgency,
             eq(properties.operationType, operationType)
           )
         );
@@ -2274,7 +2124,7 @@ export class DatabaseStorage implements IStorage {
     const result = await db
       .select()
       .from(properties)
-      .where(and(eq(properties.agentId, agentId), eq(properties.isActive, true)))
+      .where(and(eq(properties.agentId, agentId), eq(properties.isActive, true), activePropertyAgency))
       .orderBy(sql`${properties.createdAt} DESC`);
 
     console.log(`Found ${result.length} active properties for agent ID: ${agentId}`);
@@ -2338,7 +2188,7 @@ export class DatabaseStorage implements IStorage {
     let query = db
       .select(baseFields)
       .from(properties)
-      .where(eq(properties.agentId, agentId))
+      .where(and(eq(properties.agentId, agentId), activePropertyAgency))
       .orderBy(sql`${properties.createdAt} DESC`);
 
     // Add pagination if specified
@@ -2361,6 +2211,7 @@ export class DatabaseStorage implements IStorage {
 
   async getPropertiesByAgency(agencyId: number): Promise<Property[]> {
     try {
+      if (!await this.getAgencyById(agencyId)) return [];
       console.log(`Obteniendo propiedades para la agencia ${agencyId}`);
 
       // Get agency agents first to build the query
@@ -2376,7 +2227,8 @@ export class DatabaseStorage implements IStorage {
       if (agentIds.length > 0) {
         whereCondition = and(
           sql`(${properties.agencyId} = ${agencyId} OR ${properties.agentId} IN (${sql.join(agentIds.map(id => sql`${id}`), sql`, `)}))`,
-          eq(properties.isActive, true)
+          eq(properties.isActive, true),
+          activePropertyAgency
         );
       } else {
         whereCondition = and(
@@ -2447,6 +2299,7 @@ export class DatabaseStorage implements IStorage {
     
     // Always filter by isActive = true for public-facing searches
     whereConditions.push(eq(properties.isActive, true));
+    whereConditions.push(activePropertyAgency);
 
     // Aplicar filtros si están definidos
     if (filters) {
@@ -2774,7 +2627,7 @@ export class DatabaseStorage implements IStorage {
       .from(agencyAgents)
       .innerJoin(agents, eq(agencyAgents.agentUuid, agents.uuid))
       .innerJoin(agencies, eq(agencyAgents.agencyUuid, agencies.uuid))
-      .where(and(eq(agencies.id, agencyId), isNull(agencyAgents.leftAt)));
+      .where(and(eq(agencies.id, agencyId), isNull(agencies.deletedAt), isNull(agencyAgents.leftAt)));
 
     const agentIds = agencyAgentsList.map(a => a.agentId);
     if (agentIds.length === 0) return [];
@@ -3103,6 +2956,7 @@ export class DatabaseStorage implements IStorage {
         and(
           eq(clientPropertyStatuses.clientId, clientId),
           eq(clientPropertyStatuses.linkedForTransaction, true),
+          activePropertyAgency,
         ),
       )
       .orderBy(desc(clientPropertyStatuses.updatedAt));
@@ -3637,7 +3491,7 @@ export class DatabaseStorage implements IStorage {
       })
       .from(clientFavoriteAgencies)
       .innerJoin(agencies, eq(agencies.id, clientFavoriteAgencies.agencyId))
-      .where(eq(clientFavoriteAgencies.clientId, clientId));
+      .where(and(eq(clientFavoriteAgencies.clientId, clientId), isNull(agencies.deletedAt)));
 
     return favorites;
   }
@@ -3739,7 +3593,7 @@ export class DatabaseStorage implements IStorage {
       })
       .from(clientFavoriteProperties)
       .innerJoin(properties, eq(clientFavoriteProperties.propertyUuid, properties.uuid))
-      .where(and(eq(clientFavoriteProperties.clientId, clientId), or(isNull(properties.moderationRevision), eq(properties.isActive, true))));
+      .where(and(eq(clientFavoriteProperties.clientId, clientId), activePropertyAgency, or(isNull(properties.moderationRevision), eq(properties.isActive, true))));
 
     return favorites;
   }
@@ -4049,6 +3903,7 @@ export class DatabaseStorage implements IStorage {
     const [agencyAgent] = await db
       .select({ agencyId: agencyAgents.agencyId, role: agencyAgents.role })
       .from(agencyAgents)
+      .innerJoin(agencies, and(eq(agencies.id, agencyAgents.agencyId), isNull(agencies.deletedAt)))
       .where(
         and(
           eq(agencyAgents.agentId, agentId),
@@ -4077,7 +3932,7 @@ export class DatabaseStorage implements IStorage {
         sectionVisibility: agencies.sectionVisibility,
       })
       .from(agencyAgents)
-      .innerJoin(agencies, eq(agencyAgents.agencyId, agencies.id))
+      .innerJoin(agencies, and(eq(agencyAgents.agencyId, agencies.id), isNull(agencies.deletedAt)))
       .where(and(eq(agencyAgents.agentId, agentId), isNull(agencyAgents.leftAt)));
 
     return {
@@ -4236,7 +4091,7 @@ export class DatabaseStorage implements IStorage {
           uuid: agencies.uuid,
         })
         .from(agencies)
-        .where(eq(agencies.id, agencyId))
+        .where(and(eq(agencies.id, agencyId), isNull(agencies.deletedAt)))
         .for('update');
 
       if (!agency) {

@@ -68,6 +68,9 @@ export async function getVerifiedClaimsForOwner(ownerType: OwnerType, ownerId: n
         eq(profileClaims.status, "verified"),
         eq(profileClaims.ownerUserType, ownerType),
         eq(profileClaims.ownerUserId, ownerId),
+        sql`(${profileClaims.profileType} <> 'agency' OR EXISTS (
+          SELECT 1 FROM agencies WHERE agencies.id = ${profileClaims.agencyId} AND agencies.deleted_at IS NULL
+        ))`,
       ),
     );
 }
@@ -215,7 +218,7 @@ export async function getAgencySummaryForAgent(agentId: number) {
   const [row] = await db
     .select({ agencyName: agencies.agencyName, agencySlug: agencies.slug })
     .from(agencyAgents)
-    .innerJoin(agencies, eq(agencies.id, agencyAgents.agencyId))
+    .innerJoin(agencies, and(eq(agencies.id, agencyAgents.agencyId), isNull(agencies.deletedAt)))
     .where(and(eq(agencyAgents.agentId, agentId), isNull(agencyAgents.leftAt)))
     .limit(1);
   return row;
@@ -327,6 +330,11 @@ export async function completeClaim(
       if (!token) throw new ClaimConflictError("invalid_token");
 
       const type = token.profileType as ProfileType;
+      if (type === "agency") {
+        const [agency] = await tx.select({ id: agencies.id }).from(agencies)
+          .where(and(eq(agencies.id, token.profileId), isNull(agencies.deletedAt))).for("update");
+        if (!agency) throw new ClaimConflictError("invalid_token");
+      }
       const existing = await tx
         .select({ id: profileClaims.id })
         .from(profileClaims)
