@@ -8,3 +8,4 @@
 - [Property moderation policy](property-moderation-policy.md) — automatically scan listings; hold flagged properties for review and tell the agent.
 - [Property screening service](property-screening-service.md) — the current AI integration does not support the dedicated moderation endpoint.
 - [Image parser override](image-parser-override.md) — retain the PowerPoint image parser security override until its parent dependency ships a patched release.
+- [Express authorization matching](express-authorization-matching.md) — security guards must match Express route semantics and reject malformed identifiers.

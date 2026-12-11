@@ -106,7 +106,7 @@ export class ObjectStorageService {
       res.set({
         "Content-Type": metadata.contentType || "application/octet-stream",
         "Content-Length": metadata.size,
-        "Cache-Control": `${
+        "Cache-Control": cacheTtlSec <= 0 ? "private, no-store" : `${
           isPublic ? "public" : "private"
         }, max-age=${cacheTtlSec}`,
       });

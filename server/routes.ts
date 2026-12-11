@@ -6,6 +6,7 @@ import { db } from "./db";
 import { debugLog } from "./debugLog";
 import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
 import { runPropertyModeration } from "./security/property-moderation-service";
+import { installModuleGuards } from "./security/module-guards";
 import { 
   insertPropertySchema,
   insertClientSchema,
@@ -556,7 +557,7 @@ async function getClientScope(
   if (user.isClient) return { agencyId: null, agencyWide: false };
   const { visibility, agencyId, agencyRole } = await getSectionVisibilityForUser(user);
   if (!agencyId) return { agencyId: null, agencyWide: false };
-  return { agencyId, agencyWide: agencyRole === "admin" || visibility.clientSharing };
+  return { agencyId, agencyWide: visibility.clientSharing };
 }
 
 /** Clients the agent may work with, honoring agency client sharing. */
@@ -570,6 +571,28 @@ async function getAccessibleClients(user: NonNullable<Express.Request["user"]>) 
 async function findAccessibleClient(user: NonNullable<Express.Request["user"]>, clientId: number) {
   const access = await userCanManageClient(user, clientId);
   return access.allowed ? access.client : undefined;
+}
+
+function safeClient<T extends { password?: string | null }>(client: T) {
+  const { password: _password, ...safe } = client;
+  return safe;
+}
+
+function publicReview<T extends { confirmationToken?: string | null; reviewerEmail?: string | null }>(review: T) {
+  const { confirmationToken: _token, reviewerEmail: _email, ...safe } = review;
+  return safe;
+}
+
+function publicAgent<T extends {
+  password?: string | null;
+  invitationToken?: string | null;
+  invitationExpiresAt?: Date | null;
+  sectionVisibility?: unknown;
+  featureTourState?: unknown;
+  lastLoginAt?: Date | null;
+}>(agent: T) {
+  const { password, invitationToken, invitationExpiresAt, sectionVisibility, featureTourState, lastLoginAt, ...safe } = agent;
+  return safe;
 }
 
 // Server-side image compression utility
@@ -703,6 +726,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(503).json({ message: "No se pudo comprobar la propiedad" });
     }
   });
+
+  installModuleGuards(app);
 
   // Auth
 
@@ -2031,7 +2056,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
       const result = await storage.createClient(client);
       console.log('Client created successfully:', result);
-      res.status(201).json(result);
+      res.status(201).json(safeClient(result));
     } catch (error) {
       console.error('Error creating client:', error);
       res.status(400).json({ message: "Invalid client data" });
@@ -2067,7 +2092,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
       const result = await storage.updateClient(clientId, client);
       console.log('Client updated successfully:', result);
-      res.json(result);
+      res.json(safeClient(result));
     } catch (error) {
       console.error('Error updating client:', error);
       res.status(400).json({ message: "Invalid client data" });
@@ -2371,8 +2396,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const wantsAgency = req.query.scope === "agency" || agencyId != null;
 
       if (user.agentType === "super_admin") {
-        if (agencyId) return res.json(await storage.getClientsByAgency(agencyId));
-        if (agentId) return res.json(await storage.getClientsByAgent(agentId));
+        if (agencyId) return res.json((await storage.getClientsByAgency(agencyId)).map(safeClient));
+        if (agentId) return res.json((await storage.getClientsByAgent(agentId)).map(safeClient));
         return res.status(400).json({ message: "agentId or agencyId is required" });
       }
 
@@ -2383,16 +2408,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const clients = agencyAllowed
           ? await storage.getClientsByAgency(scope.agencyId!)
           : await storage.getClientsByAgent(user.id);
-        return res.json(clients);
+        return res.json(clients.map(safeClient));
       }
       if (agentId) {
         if (agentId === user.id) {
-          return res.json(await storage.getClientsByAgent(agentId));
+          return res.json((await storage.getClientsByAgent(agentId)).map(safeClient));
         }
         if (agencyAllowed) {
           const ownerRole = await storage.getAgentRole(agentId).catch(() => null);
           if (ownerRole?.agencyId === scope.agencyId) {
-            return res.json(await storage.getClientsByAgent(agentId));
+            return res.json((await storage.getClientsByAgent(agentId)).map(safeClient));
           }
         }
         return res.status(403).json({ message: "No tienes permisos para ver estos clientes" });
@@ -2439,7 +2464,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
         }
         
-        return { ...client, reviewStatus };
+        return { ...safeClient(client), reviewStatus };
       });
       
       res.json(clientsWithStatus);
@@ -2673,7 +2698,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/property-visit-requests", async (req, res) => {
     try {
       const visitRequestData = insertPropertyVisitRequestSchema.parse({
-        propertyId: req.body.propertyId,
+        propertyUuid: req.body.propertyUuid || req.body.propertyId,
         clientId: req.body.clientId,
         agentId: req.body.agentId,
         requestedDate: new Date(req.body.requestedDate),
@@ -2927,7 +2952,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Client not found" });
       }
       
-      res.status(200).json(client);
+      const safe = safeClient(client);
+      if (req.user!.isClient) {
+        const { notes, contactHistory, ...profile } = safe;
+        return res.status(200).json(profile);
+      }
+      res.status(200).json(safe);
     } catch (error) {
       console.error("Error getting client:", error);
       res.status(500).json({ message: "Failed to get client" });
@@ -2995,7 +3025,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
       
-      res.status(200).json(updatedClient);
+      res.status(200).json(safeClient(updatedClient));
     } catch (error) {
       console.error('Error updating client profile:', error);
       res.status(500).json({ message: "Failed to update client profile" });
@@ -3224,7 +3254,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const queryString = new URLSearchParams(req.query as Record<string, string>).toString();
       const agents = await storage.searchAgents(queryString);
-      res.json(agents);
+      res.json(agents.map(publicAgent));
     } catch (error) {
       console.error('Error searching agents:', error);
       res.status(500).json({ message: "Failed to search agents" });
@@ -3254,7 +3284,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const agents = await storage.getAgencyAgents(agencyId);
       console.log(`Found ${agents.length} agents for agency ${agencyId}`);
 
-      res.json(agents);
+      res.json(agents.map(publicAgent));
     } catch (error) {
       console.error(`Error fetching agents for agency: ${error}`);
       res.status(500).json({ message: "Failed to fetch agents for this agency" });
@@ -3457,7 +3487,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // Check cache for agents search
       const agentsCacheKey = `agents_search:${queryString}`;
-      let agents = cache.get(agentsCacheKey);
+      let agents = cache.get<Awaited<ReturnType<typeof storage.searchAgents>>>(agentsCacheKey);
       
       if (!agents) {
         debugLog('Cache miss for agents search, querying database');
@@ -3469,7 +3499,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       debugLog('Search agents results:', agents.length);
-      res.json(agents);
+      res.json(agents.map(publicAgent));
     } catch (error) {
       console.error('Error searching agents:', error);
       res.status(500).json({ message: "Failed to search agents" });
@@ -3615,7 +3645,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Agent not found" });
       }
 
-      res.json(agent);
+      res.json(publicAgent(agent));
     } catch (error) {
       console.error('Error getting agent details:', error);
       res.status(500).json({ message: "Failed to get agent details" });
@@ -3828,7 +3858,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const agencyId = parseInt(req.params.agencyId);
       const agents = await storage.getAgencyAgents(agencyId);
-      res.json(agents);
+      res.json(agents.map(publicAgent));
     } catch (error) {
       console.error('Error fetching agency agents:', error);
       res.status(500).json({ message: "Failed to fetch agency agents" });
@@ -4178,7 +4208,7 @@ Gracias!
       }
 
       const reviews = await storage.getAgentReviews(agentId);
-      res.status(200).json(reviews);
+      res.status(200).json(reviews.map(publicReview));
     } catch (error) {
       console.error('Error getting agent reviews:', error);
       res.status(500).json({ message: "Failed to get reviews" });
@@ -4203,7 +4233,7 @@ Gracias!
       }
 
       const reviews = await storage.getAgencyReviews(agencyId);
-      res.status(200).json(reviews);
+      res.status(200).json(reviews.map(publicReview));
     } catch (error) {
       console.error('Error getting agency reviews:', error);
       res.status(500).json({ message: "Failed to get agency reviews" });
@@ -4493,7 +4523,7 @@ Gracias!
         confirmationToken
       );
 
-      res.status(201).json({ ...review, emailSent: true });
+      res.status(201).json({ ...publicReview(review), emailSent: true });
     } catch (error) {
       console.error('Error creating agent review:', error);
       res.status(500).json({ message: "Failed to create review" });
@@ -4540,7 +4570,7 @@ Gracias!
         confirmationToken
       );
 
-      res.status(201).json({ ...review, emailSent: true });
+      res.status(201).json({ ...publicReview(review), emailSent: true });
     } catch (error) {
       console.error('Error creating agency review:', error);
       res.status(500).json({ message: "Failed to create agency review" });
@@ -4566,7 +4596,7 @@ Gracias!
         return res.status(200).json({ 
           message: "Esta reseña ya ha sido confirmada", 
           alreadyConfirmed: true,
-          review: existingReview 
+          review: publicReview(existingReview)
         });
       }
 
@@ -4580,7 +4610,7 @@ Gracias!
       res.status(200).json({ 
         message: "¡Tu reseña ha sido publicada exitosamente!", 
         confirmed: true,
-        review: confirmedReview 
+        review: publicReview(confirmedReview)
       });
     } catch (error) {
       console.error('Error confirming review:', error);
@@ -4902,7 +4932,7 @@ Gracias!
       const agencyId = parseInt(req.params.agencyId);
       console.log(`Getting agents for agency ${agencyId}`);
       const agents = await storage.getAgencyAgents(agencyId);
-      res.json(agents);
+      res.json(agents.map(publicAgent));
     } catch (error) {
       console.error('Error fetching agency agents:', error);
       res.status(500).json({ message: "Failed to fetch agency agents" });
@@ -5710,7 +5740,7 @@ Gracias!
       if (!file) {
         return res.status(404).json({ error: "Document not found" });
       }
-      objectStorageService.downloadObject(file, res);
+      objectStorageService.downloadObject(file, res, 0);
     } catch (error) {
       console.error("Error serving property document:", error);
       return res.status(500).json({ error: "Internal server error" });
@@ -5738,6 +5768,9 @@ Gracias!
       console.log(`Uploading document: ${originalFileName}, type: ${mimeType}, size: ${fileBuffer.length} bytes`);
 
       const fileUrl = await objectStorageService.uploadDocumentDirect(fileBuffer, originalFileName, mimeType);
+      const session = (req as any).session;
+      session.pendingDocumentUploads = [...(session.pendingDocumentUploads || []), fileUrl].slice(-100);
+      await new Promise<void>((resolve, reject) => session.save((error: Error | null) => error ? reject(error) : resolve()));
       const fileSize = fileBuffer.length < 1024 * 1024
         ? `${(fileBuffer.length / 1024).toFixed(1)} KB`
         : `${(fileBuffer.length / (1024 * 1024)).toFixed(1)} MB`;
@@ -6432,7 +6465,7 @@ Gracias!
       const networkAgents = await storage.getAgentsByNetwork(network.id);
       
       // Remove sensitive data from agents
-      const safeAgents = networkAgents.map(({ password, ...agent }) => agent);
+      const safeAgents = networkAgents.map(publicAgent);
       res.json(safeAgents);
     } catch (error) {
       console.error("Error getting network agents:", error);

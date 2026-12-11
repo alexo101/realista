@@ -319,6 +319,24 @@ export default function ManagePage() {
   const [propertyClientStatuses, setPropertyClientStatuses] = useState<Record<number, ClientPropertyStatus>>({});
   const [propertySendEmailMessage, setPropertySendEmailMessage] = useState("");
   const [propertySendImageIndex, setPropertySendImageIndex] = useState(0);
+  const previousVisibility = useRef(sectionVisibility.visibility);
+  useEffect(() => {
+    const before = previousVisibility.current;
+    const after = sectionVisibility.visibility;
+    if (before.clientSharing && !after.clientSharing && clientDetailMatch && user?.agentUuid) {
+      navigate(`/gestionar/${user.agentUuid}/clientes`);
+    }
+    if ((!after.clients && before.clients) || (before.clientSharing && !after.clientSharing)) {
+      setIsSendModalOpen(false);
+      setIsPropertySendModalOpen(false);
+      setEditingClient(null);
+      setSelectedClientForHistory(null);
+      setSelectedClientId(null);
+      setSelectedClientIdsForProperty(new Set());
+      setClientsToSendIds(new Set());
+    }
+    previousVisibility.current = after;
+  }, [sectionVisibility.visibility, clientDetailMatch, navigate, user?.agentUuid]);
 
   // Properties view mode (grid or table)
   const [propertiesView, setPropertiesView] = useState<'grid' | 'table'>(() => {
@@ -403,7 +421,7 @@ export default function ManagePage() {
         currentSection === 'propiedades' ||
         isPropertySendModalOpen) &&
       Boolean(user?.id) &&
-      sectionVisibility.ready,
+      sectionVisibility.ready && sectionVisibility.isVisible("clients"),
   });
 
   const showClientOwners = sectionVisibility.agencyWideClients;

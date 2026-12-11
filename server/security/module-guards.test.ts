@@ -1,0 +1,184 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+
+// Integration test runs only against the preview database and removes its fixtures.
+test("module restrictions and ownership are enforced on current sessions", {
+  skip: process.env.RUN_MODULE_GUARDS_INTEGRATION !== "1",
+  timeout: 90_000,
+}, async () => {
+  assert.notEqual(process.env.NODE_ENV, "production");
+  assert.ok(process.env.REPLIT_DEV_DOMAIN);
+  const { db, pool } = await import("../db");
+  const { agents, agencies, agencyAgents, clients, properties, agentEvents, inquiries, reviews, propertyContracts, propertyIncidents, propertyDocuments } = await import("@shared/schema");
+  const { eq, inArray } = await import("drizzle-orm");
+  const { hashPassword } = await import("./password");
+  const tag = randomUUID(), password = randomUUID(), hash = await hashPassword(password);
+  const base = `https://${process.env.REPLIT_DEV_DOMAIN}`;
+  const agentIds: number[] = [], agencyIds: number[] = [], clientIds: number[] = [], propertyIds: string[] = [];
+  let reviewId: number | undefined;
+  try {
+    const [a, colleague, outsider, superAdmin] = await db.insert(agents).values([
+      { email: `guard-a-${tag}@example.test`, name: "A", password: hash, agentType: "agency_member" },
+      { email: `guard-b-${tag}@example.test`, name: "B", password: hash, agentType: "agency_member" },
+      { email: `guard-c-${tag}@example.test`, name: "C", password: hash, agentType: "agency_member" },
+      { email: `guard-admin-${tag}@example.test`, name: "Admin", password: hash, agentType: "super_admin" },
+    ]).returning();
+    agentIds.push(a.id, colleague.id, outsider.id, superAdmin.id);
+    const [agency, otherAgency] = await db.insert(agencies).values([
+      { agencyName: `Guard ${tag}`, slug: `guard-${tag}`, city: "Barcelona" },
+      { agencyName: `Other ${tag}`, slug: `guard-other-${tag}`, city: "Barcelona" },
+    ]).returning();
+    agencyIds.push(agency.id, otherAgency.id);
+    await db.insert(agencyAgents).values([
+      { agentId: a.id, agentUuid: a.uuid, agencyId: agency.id, agencyUuid: agency.uuid, role: "admin" },
+      { agentId: colleague.id, agentUuid: colleague.uuid, agencyId: agency.id, agencyUuid: agency.uuid, role: "member" },
+      { agentId: outsider.id, agentUuid: outsider.uuid, agencyId: otherAgency.id, agencyUuid: otherAgency.uuid, role: "admin" },
+    ]);
+    const [ownClient, sharedClient, foreignClient] = await db.insert(clients).values([
+      { name: "Own", email: `guard-client-a-${tag}@example.test`, phone: "123", agentId: a.id, password: hash },
+      { name: "Shared", email: `guard-client-b-${tag}@example.test`, phone: "123", agentId: colleague.id },
+      { name: "Foreign", email: `guard-client-c-${tag}@example.test`, phone: "123", agentId: outsider.id },
+    ]).returning();
+    clientIds.push(ownClient.id, sharedClient.id, foreignClient.id);
+    const [ownProperty, foreignProperty] = await db.insert(properties).values([
+      { agentId: a.id, agencyId: agency.id, slug: `guard-p-${tag}`, title: "Own fixture", description: "Fixture", address: "Fixture", type: "Vivienda", operationType: "Venta", price: 1, neighborhood: "Eixample", isActive: true, isDraft: false },
+      { agentId: outsider.id, agencyId: otherAgency.id, slug: `guard-q-${tag}`, title: "Foreign fixture", description: "Fixture", address: "Fixture", type: "Vivienda", operationType: "Venta", price: 1, neighborhood: "Eixample", isActive: true, isDraft: false },
+    ]).returning();
+    propertyIds.push(ownProperty.uuid, foreignProperty.uuid);
+    const [event] = await db.insert(agentEvents).values({ agentId: a.id, clientId: ownClient.id, eventType: "Visita", eventDate: "2026-12-20", eventTime: "12:00" }).returning();
+    const [foreignEvent] = await db.insert(agentEvents).values({ agentId: outsider.id, clientId: foreignClient.id, eventType: "Visita", eventDate: "2026-12-20", eventTime: "12:00" }).returning();
+    const [inquiry] = await db.insert(inquiries).values({ agentId: a.id, propertyUuid: ownProperty.uuid, name: ownClient.name, email: ownClient.email, phone: ownClient.phone, message: "Fixture" }).returning();
+    const [contract] = await db.insert(propertyContracts).values({ propertyUuid: foreignProperty.uuid, tenantName: "Fixture", duration: "1", startDate: "2026-01-01", endDate: "2027-01-01", rentPrice: 1 }).returning();
+    const [incident] = await db.insert(propertyIncidents).values({ propertyUuid: ownProperty.uuid, title: "Fixture" }).returning();
+    const [document] = await db.insert(propertyDocuments).values({ propertyUuid: ownProperty.uuid, documentType: "fixture", fileName: "fixture", fileUrl: `/property-documents/${tag}.pdf`, uploadDate: "2026-01-01" }).returning();
+    const [review] = await db.insert(reviews).values({ targetId: a.id, targetType: "agent", confirmed: true, reviewerEmail: ownClient.email, confirmationToken: tag,
+      areaKnowledge: "5", priceNegotiation: "5", treatment: "5", punctuality: "5", propertyKnowledge: "5", rating: "5" }).returning();
+    reviewId = review.id;
+    const login = async (email: string) => {
+      const r = await fetch(`${base}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password }) });
+      assert.equal(r.status, 200, `login ${email}`);
+      const body = await r.json() as { csrfToken: string };
+      return { cookie: r.headers.get("set-cookie")!.split(";")[0], csrf: body.csrfToken };
+    };
+    const actor = await login(a.email), peer = await login(colleague.email), foreign = await login(outsider.email), client = await login(ownClient.email), admin = await login(superAdmin.email);
+    const request = (path: string, session?: typeof actor, method = "GET", body?: unknown) => fetch(base + path, {
+      method, headers: { ...(session ? { cookie: session.cookie, "x-csrf-token": session.csrf } : {}), ...(body ? { "content-type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const cases = [
+      { section: "clients", path: `/api/clients?agentId=${a.id}` },
+      { section: "calendar", path: `/api/agents/${a.id}/events` },
+      { section: "messages", path: `/api/conversations/agent/${a.id}` },
+      { section: "reviews", path: `/api/reviews/manage?userId=${a.id}` },
+      { section: "propertyManager", path: `/api/properties/${ownProperty.uuid}/contracts` },
+      { section: "workdayControl", path: "/api/work-sessions/today" },
+      { section: "absenceControl", path: "/api/absence-requests/mine" },
+    ] as const;
+    for (const { section, path } of cases) {
+      assert.equal((await request(path)).status, 401, `${section} signed out`);
+      assert.equal((await request(path, actor)).status, 200, `${section} enabled`);
+      await db.update(agencies).set({ sectionVisibility: { [section]: false } }).where(eq(agencies.id, agency.id));
+      await db.update(agents).set({ sectionVisibility: { [section]: true } }).where(eq(agents.id, a.id));
+      assert.equal((await request(path, actor)).status, 403, `${section} agency restriction`);
+      const [pathname, query] = path.split("?");
+      const variant = `${pathname.toUpperCase()}/${query ? `?${query}` : ""}`;
+      assert.equal((await request(variant, actor)).status, 403, `${section} mixed URL restriction`);
+      await db.update(agencies).set({ sectionVisibility: {} }).where(eq(agencies.id, agency.id));
+      await db.update(agents).set({ sectionVisibility: { [section]: false } }).where(eq(agents.id, a.id));
+      assert.equal((await request(path, actor)).status, 403, `${section} individual restriction`);
+      await db.update(agents).set({ sectionVisibility: {} }).where(eq(agents.id, a.id));
+    }
+    for (const path of [
+      "/api/clients/", "/API/CLIENTS", `/API/AGENTS/${a.id}/EVENTS/`,
+      `/api/clients/${ownClient.id}/`, `/API/INQUIRIES/${inquiry.id}/`,
+      `/api/PROPERTIES/${ownProperty.uuid}/CONTRACTS/`,
+      `/Property-Documents/${tag}.pdf`,
+    ]) {
+      assert.equal((await request(path)).status, 401, `URL variant must require login: ${path}`);
+    }
+    for (const [path, method] of [
+      [`/api/clients/${ownClient.id}x`, "GET"],
+      [`/api/agents/${a.id}x/clients`, "GET"],
+      [`/api/agent-events/${event.id}x`, "PATCH"],
+      [`/api/inquiries/${inquiry.id}x`, "GET"],
+      [`/api/conversations/${inquiry.id}x/messages`, "POST"],
+      [`/api/properties/${ownProperty.uuid}/contracts/${contract.id}x`, "PATCH"],
+      [`/api/incidents/${incident.id}x/updates`, "GET"],
+      ["/api/work-sessions/history?agentId=bad", "GET"],
+      ["/api/absence-approvers/bad", "PUT"],
+    ] as const) {
+      assert.equal((await request(path, actor, method, method === "GET" ? undefined : {})).status, 400, `malformed identifier: ${path}`);
+    }
+    assert.equal((await request("/api/clients/send-properties", actor, "POST", {})).status, 400, "valid route is not mistaken for a client ID");
+    assert.equal((await request("/api/clients/register", undefined, "POST", {
+      name: "Fixture", email: ownClient.email, phone: "123",
+    })).status, 400, "public registration reaches duplicate-account validation");
+    assert.equal((await request(`/api/clients/${ownClient.id}`, actor)).status, 200);
+    assert.equal((await request(`/api/clients/${ownClient.id}`, foreign)).status, 403);
+    assert.equal((await request(`/api/clients/${ownClient.id}`, client)).status, 200);
+    assert.equal((await request(`/api/clients/${foreignClient.id}`, client)).status, 403);
+    const ownPayload = await (await request(`/api/clients/${ownClient.id}`, actor)).json() as Record<string, unknown>;
+    assert.equal(ownPayload.password, undefined);
+    assert.equal((await request(`/api/clients/${sharedClient.id}`, actor)).status, 200);
+    await db.update(agencies).set({ sectionVisibility: { clientSharing: false } }).where(eq(agencies.id, agency.id));
+    assert.equal((await request(`/api/clients/${sharedClient.id}`, actor)).status, 403, "agency sharing restriction also applies to admins");
+    assert.equal((await request(`/api/clients/${ownClient.id}`, actor)).status, 200);
+    await db.update(agencies).set({ sectionVisibility: {} }).where(eq(agencies.id, agency.id));
+    await db.update(agents).set({ sectionVisibility: { clientSharing: false } }).where(eq(agents.id, a.id));
+    assert.equal((await request(`/api/clients/${sharedClient.id}`, actor)).status, 403);
+    await db.update(agents).set({ sectionVisibility: {} }).where(eq(agents.id, a.id));
+    assert.equal((await request(`/api/agents/${a.id}/clients`, foreign)).status, 403);
+    assert.equal((await request(`/api/agents/${a.id}/events`, peer)).status, 403);
+    assert.equal((await request(`/api/agent-events/${foreignEvent.id}`, actor, "PATCH", { comments: "not allowed" })).status, 403);
+    assert.equal((await request(`/api/agent-events/${event.id}`, actor, "PATCH", { comments: "allowed" })).status, 200);
+    assert.equal((await request(`/api/conversations/agent/${a.id}`, foreign)).status, 403);
+    assert.equal((await request(`/api/conversations/client/${encodeURIComponent(ownClient.email)}`, client)).status, 200);
+    assert.equal((await request(`/api/inquiries/${inquiry.id}`, actor)).status, 200);
+    assert.equal((await request(`/api/inquiries/${inquiry.id}`, foreign)).status, 403);
+    assert.equal((await request(`/api/conversations/${inquiry.id}/messages`, foreign, "POST", { content: "forged", senderType: "agent" })).status, 403);
+    assert.equal((await request(`/api/conversations/${inquiry.id}/messages`, client, "POST", { content: "forged", senderType: "agent" })).status, 403);
+    assert.equal((await request(`/api/properties/${foreignProperty.uuid}/contracts`, actor)).status, 403);
+    assert.equal((await request(`/api/properties/${ownProperty.uuid}/contracts/${contract.id}`, actor, "PATCH", { tenantName: "forged" })).status, 403);
+    assert.equal((await request(`/api/properties/${ownProperty.uuid}/documents`, actor)).status, 200);
+    assert.equal((await request(`/api/properties/${ownProperty.uuid}/documents/${document.id}`, foreign, "DELETE")).status, 403);
+    assert.equal((await request(`/property-documents/${tag}.pdf`, foreign)).status, 403);
+    assert.equal((await request(`/api/incidents/${incident.id}/updates`, actor)).status, 200);
+    assert.equal((await request(`/api/incidents/${incident.id}/updates`, foreign)).status, 403);
+    await db.update(agents).set({ sectionVisibility: { propertyManager: false } }).where(eq(agents.id, a.id));
+    assert.equal((await request(`/api/property-documents/upload-direct`, actor, "POST")).status, 403);
+    assert.equal((await request(`/api/incidents/${incident.id}/updates`, actor)).status, 403);
+    assert.equal((await request(`/api/properties/${ownProperty.uuid}/documents`, actor)).status, 403);
+    await db.update(agents).set({ sectionVisibility: {} }).where(eq(agents.id, a.id));
+    assert.equal((await request(`/api/work-sessions/history?agentId=${outsider.id}`, actor)).status, 403);
+    assert.equal((await request(`/api/absence-approvers/${outsider.id}`, actor, "PUT", { approverId: a.id })).status, 403);
+    assert.equal((await request(`/api/reviews/manage?userId=${outsider.id}`, actor)).status, 403);
+    assert.equal((await request(`/api/clients/${foreignClient.id}`, admin)).status, 200, "Super Admin support exception");
+    assert.equal((await request(`/api/properties/${ownProperty.uuid}`)).status, 200, "public listing remains available");
+    const publicAgent = await (await request(`/api/agents/${a.id}`)).json() as Record<string, unknown>;
+    assert.equal(publicAgent.password, undefined);
+    assert.equal(publicAgent.invitationToken, undefined);
+    assert.equal(publicAgent.sectionVisibility, undefined);
+    const publicTeam = await (await request(`/api/agencies/${agency.id}/agents`)).json() as Array<Record<string, unknown>>;
+    assert.equal(publicTeam.find(item => item.id === a.id)?.password, undefined);
+    const publicReviews = await (await request(`/api/agents/${a.id}/reviews`)).json() as Array<Record<string, unknown>>;
+    assert.ok(publicReviews.some(item => item.id === reviewId), "public reviews remain available");
+    assert.equal(publicReviews[0].confirmationToken, undefined);
+    assert.equal(publicReviews[0].reviewerEmail, undefined);
+  } finally {
+    if (reviewId) await db.delete(reviews).where(eq(reviews.id, reviewId));
+    if (propertyIds.length) await db.delete(properties).where(inArray(properties.uuid, propertyIds));
+    if (agentIds.length) await db.delete(agentEvents).where(inArray(agentEvents.agentId, agentIds));
+    if (clientIds.length) {
+      await pool.query(`DELETE FROM session WHERE sess->'user'->>'id' = ANY($1::text[]) AND sess->'user'->>'isClient' = 'true'`, [clientIds.map(String)]);
+      await db.delete(clients).where(inArray(clients.id, clientIds));
+    }
+    if (agentIds.length) {
+      await pool.query(`DELETE FROM session WHERE sess->'user'->>'id' = ANY($1::text[]) AND sess->'user'->>'isClient' = 'false'`, [agentIds.map(String)]);
+      await db.delete(agencyAgents).where(inArray(agencyAgents.agentId, agentIds));
+      await db.delete(agents).where(inArray(agents.id, agentIds));
+    }
+    if (agencyIds.length) await db.delete(agencies).where(inArray(agencies.id, agencyIds));
+    await pool.end();
+  }
+});

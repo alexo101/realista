@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Calendar, Phone, Home, Users, UserCheck, Pencil, Trash2, RefreshCw } from "lucide-react";
 import { useLanguage } from "@/contexts/language-context";
+import { useSectionVisibility } from "@/hooks/use-section-visibility";
 import { type AgentEvent, type PropertyVisitRequest, type Client, type ContactHistoryEntry } from "@shared/schema";
 import { EventStatusBadge } from "@/components/EventStatusBadge";
 import { getClientStatuses } from "@/utils/clientStatuses";
@@ -70,28 +71,33 @@ export function ClientHistoryTimeline({
   onDeleteEvent,
 }: ClientHistoryTimelineProps) {
   const { t, language } = useLanguage();
+  const calendarVisible = useSectionVisibility().isVisible("calendar");
   const dateLocale = DATE_LOCALES[language];
   const dateFormat = DATE_FORMATS[language];
   const clientStatuses = getClientStatuses(t);
   const [eventToDelete, setEventToDelete] = useState<AgentEvent | null>(null);
 
-  const { data: events = [] } = useQuery<AgentEvent[]>({
+  const { data: cachedEvents = [] } = useQuery<AgentEvent[]>({
     queryKey: ["/api/agents", agentId, "events", "client", clientId],
     queryFn: async () => {
       const response = await fetch(`/api/agents/${agentId}/events?clientId=${clientId}`);
       if (!response.ok) throw new Error("Failed to fetch client events");
       return response.json();
     },
+    enabled: calendarVisible,
   });
 
-  const { data: visitRequests = [] } = useQuery<PropertyVisitRequest[]>({
+  const { data: cachedVisitRequests = [] } = useQuery<PropertyVisitRequest[]>({
     queryKey: ["/api/clients", clientId, "visit-requests"],
     queryFn: async () => {
       const response = await fetch(`/api/clients/${clientId}/visit-requests`);
       if (!response.ok) throw new Error("Failed to fetch visit requests");
       return response.json();
     },
+    enabled: calendarVisible,
   });
+  const events = calendarVisible ? cachedEvents : [];
+  const visitRequests = calendarVisible ? cachedVisitRequests : [];
 
   const { data: client } = useQuery<Client>({
     queryKey: ["/api/clients", clientId],

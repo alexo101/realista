@@ -6,6 +6,7 @@ import { useUser } from "@/contexts/user-context";
 import { useLanguage } from "@/contexts/language-context";
 import { useToast } from "@/hooks/use-toast";
 import { useAutosave } from "@/hooks/use-autosave";
+import { useSectionVisibility } from "@/hooks/use-section-visibility";
 import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -85,6 +86,7 @@ const CLIENT_TAGS: Record<ClientType, string[]> = {
 
 export default function ClientDetailPage({ embedded = false }: { embedded?: boolean }) {
   const { user, isLoading: isLoadingUser } = useUser();
+  const sectionVisibility = useSectionVisibility();
   const { t } = useLanguage();
   const [, navigate] = useLocation();
   const [, params] = useRoute("/gestionar/:agentUuid/clientes/:clientId");
@@ -755,7 +757,7 @@ export default function ClientDetailPage({ embedded = false }: { embedded?: bool
                             </Button>
                           }
                         />
-                        <PropertyDocumentsPanel propertyUuid={property.uuid} />
+                        {sectionVisibility.isVisible("propertyManager") && <PropertyDocumentsPanel propertyUuid={property.uuid} />}
                       </div>
                     ))}
                   </div>
@@ -827,7 +829,7 @@ export default function ClientDetailPage({ embedded = false }: { embedded?: bool
                 setEditingEvent(event);
               }}
               onDeleteEvent={(event) => deleteEventMutation.mutate(event.id)}
-              headerAction={
+              headerAction={sectionVisibility.isVisible("calendar") ? (
                 <Button
                   type="button"
                   variant="ghost"
@@ -842,9 +844,9 @@ export default function ClientDetailPage({ embedded = false }: { embedded?: bool
                   <Plus className="h-4 w-4 mr-1" />
                   {showEventForm ? t("common.cancel") : t("manage.client_history.add_interaction")}
                 </Button>
-              }
+              ) : null}
             >
-              {(showEventForm || editingEvent) && (
+              {sectionVisibility.isVisible("calendar") && (showEventForm || editingEvent) && (
                 <div className="mb-4">
                   <AgentEventForm
                     agentId={user.id}
