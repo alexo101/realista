@@ -802,6 +802,23 @@ function escapeHtml(value: string): string {
   ));
 }
 
+/** Best-effort notification; a delivery error must never change a review decision. */
+export async function sendProfileClaimDecision(to: string, decision: "approved" | "rejected", reason?: string): Promise<boolean> {
+  try {
+    const { client, fromEmail } = await getUncachableResendClient();
+    const approved = decision === "approved";
+    const subject = approved ? "Tu perfil ha sido aprobado" : "Tu solicitud de perfil necesita revisión";
+    const html = approved
+      ? "<p>Tu perfil ha sido aprobado y ya está disponible públicamente.</p>"
+      : `<p>Tu solicitud no ha sido aprobada.</p><p>Motivo: ${escapeHtml(reason || "")}</p><p>Entra en tu cuenta para revisar el perfil y volver a enviarlo, o contacta con soporte.</p>`;
+    const result = await client.emails.send({ from: `Realista <${fromEmail}>`, to: [to], subject, html });
+    return !result.error;
+  } catch (error) {
+    console.error("Error sending profile claim decision:", error);
+    return false;
+  }
+}
+
 export interface ProfileClaimEmailOptions {
   to: string;
   token: string;

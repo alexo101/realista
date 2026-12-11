@@ -1159,6 +1159,12 @@ export const profileClaims = pgTable("profile_claims", {
   ownerUserType: text("owner_user_type").notNull(), // "agent" | "client"
   ownerUserId: integer("owner_user_id").notNull(),
   status: text("status").notNull().default("verified"), // "verified" | "revoked" | "transferred"
+  approvalStatus: text("approval_status").notNull().default("approved"),
+  approvalDraft: jsonb("approval_draft").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  approvalSubmittedAt: timestamp("approval_submitted_at"),
+  approvalReviewedAt: timestamp("approval_reviewed_at"),
+  approvalReviewedBy: integer("approval_reviewed_by").references(() => agents.id, { onDelete: "set null" }),
+  approvalReason: text("approval_reason"),
   verifiedAt: timestamp("verified_at").notNull().defaultNow(),
   revokedAt: timestamp("revoked_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -1166,6 +1172,7 @@ export const profileClaims = pgTable("profile_claims", {
   profileTypeCheck: check("profile_claims_profile_type_check", sql`${table.profileType} IN ('agent', 'agency')`),
   ownerTypeCheck: check("profile_claims_owner_type_check", sql`${table.ownerUserType} IN ('agent', 'client')`),
   statusCheck: check("profile_claims_status_check", sql`${table.status} IN ('verified', 'revoked', 'transferred')`),
+  approvalStatusCheck: check("profile_claims_approval_status_check", sql`${table.approvalStatus} IN ('pending', 'approved', 'rejected')`),
   targetCheck: check(
     "profile_claims_target_check",
     sql`(${table.profileType} = 'agent' AND ${table.agentId} IS NOT NULL AND ${table.agencyId} IS NULL) OR (${table.profileType} = 'agency' AND ${table.agencyId} IS NOT NULL AND ${table.agentId} IS NULL)`,

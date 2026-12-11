@@ -24,6 +24,7 @@ import ClientRegisterPage from "@/pages/client-register";
 import ClientProfile from "@/pages/client-profile";
 import RealistaPro from "@/pages/RealistaPro";
 import ClaimProfilePage from "@/pages/claim-profile";
+import { ClaimSetupPage } from "@/components/ClaimApproval";
 import NetworkAdmin from "@/pages/network-admin";
 import ConfirmReview from "@/pages/confirm-review";
 import SuperAdminPage from "@/pages/super-admin";
@@ -44,6 +45,7 @@ function Router() {
       {/* Spanish routes with slug */}
       <Route path="/realista-pro" component={RealistaPro} />
       <Route path="/reclamar-perfil/:token" component={ClaimProfilePage} />
+      <Route path="/mis-solicitudes" component={ClaimSetupPage} />
       <Route path="/iniciar-sesion" component={LoginPage} />
       <Route path="/recuperar-contrasena" component={ForgotPasswordPage} />
       <Route path="/restablecer-contrasena/:token" component={ResetPasswordPage} />

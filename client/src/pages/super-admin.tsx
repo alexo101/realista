@@ -20,6 +20,7 @@ import { moderationCopy } from "@/components/PropertyModerationNotice";
 import { pendingFraudReports } from "@shared/fraud-report-review";
 import { ActionHistory, UserAccessActions, type AccessUser } from "@/components/SuperAdminAccessTools";
 import { ArchiveAgencyAction } from "@/components/ArchiveAgencyAction";
+import { ClaimReviewQueue } from "@/components/ClaimReviewQueue";
 
 type DashboardStats = {
   totalUsers: number;
@@ -489,7 +490,7 @@ export default function SuperAdminPage() {
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
             <TabsTrigger value="overview">{t("superAdmin.tabs.overview")}</TabsTrigger>
-            <TabsTrigger value="access">{t("superAdmin.tabs.accessManagement")}</TabsTrigger>
+            <TabsTrigger value="access" data-testid="tab-access-management">{t("superAdmin.tabs.accessManagement")}</TabsTrigger>
             <TabsTrigger value="moderation">{t("superAdmin.tabs.moderation")}</TabsTrigger>
             <TabsTrigger value="visibility" data-testid="tab-visibility">{t("superAdmin.tabs.visibility")}</TabsTrigger>
           </TabsList>
@@ -582,6 +583,7 @@ export default function SuperAdminPage() {
           </TabsContent>
 
           <TabsContent value="access" className="space-y-4">
+            <ClaimReviewQueue />
             <Card>
               <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
                 <CardTitle>{t("superAdmin.users.title")}</CardTitle>

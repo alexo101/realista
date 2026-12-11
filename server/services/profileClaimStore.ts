@@ -1,5 +1,6 @@
 import { and, eq, gt, ilike, inArray, isNull, ne, sql } from "drizzle-orm";
 import { db } from "../db";
+import { publicAgentCondition, publicAgencyCondition } from "./profileClaimApproval";
 import {
   agencies,
   agencyAgents,
@@ -115,6 +116,7 @@ export async function searchClaimableAgents(q: string, limit = 20) {
       and(
         isNull(agents.deletedAt),
         eq(agents.isActive, true),
+        publicAgentCondition(),
         ne(agents.agentType, "super_admin"),
         sql`concat_ws(' ', ${agents.name}, ${agents.surname}) ILIKE ${pattern}`,
       ),
@@ -141,7 +143,7 @@ export async function searchClaimableAgencies(q: string, limit = 20) {
     })
     .from(agencies)
     .leftJoin(networks, and(eq(networks.id, agencies.networkId), isNull(networks.deletedAt)))
-    .where(and(isNull(agencies.deletedAt), ilike(agencies.agencyName, pattern)))
+    .where(and(isNull(agencies.deletedAt), publicAgencyCondition(), ilike(agencies.agencyName, pattern)))
     .orderBy(agencies.agencyName)
     .limit(limit);
 
@@ -313,6 +315,7 @@ export async function getValidClaimToken(tokenHash: string): Promise<ProfileClai
 export async function completeClaim(
   tokenHash: string,
   owner: { type: OwnerType; id: number },
+  registration?: { passwordHash: string },
 ): Promise<{ claim: ProfileClaim; token: ProfileClaimToken }> {
   try {
     return await db.transaction(async (tx) => {
@@ -328,6 +331,12 @@ export async function completeClaim(
         )
         .returning();
       if (!token) throw new ClaimConflictError("invalid_token");
+      if (registration) {
+        const [account] = await tx.update(agents).set({ password: registration.passwordHash })
+          .where(and(eq(agents.id, owner.id), isNull(agents.password), sql`lower(${agents.email}) = ${token.sentToEmail.toLowerCase()}`))
+          .returning({ id: agents.id });
+        if (!account || owner.type !== "agent") throw new ClaimConflictError("not_eligible");
+      }
 
       const type = token.profileType as ProfileType;
       if (type === "agency") {
@@ -367,6 +376,8 @@ export async function completeClaim(
           ownerUserType: owner.type,
           ownerUserId: owner.id,
           status: "verified",
+          approvalStatus: "pending",
+          approvalSubmittedAt: new Date(),
         })
         .returning();
 

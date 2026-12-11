@@ -9,3 +9,4 @@
 - [Property screening service](property-screening-service.md) — the current AI integration does not support the dedicated moderation endpoint.
 - [Image parser override](image-parser-override.md) — retain the PowerPoint image parser security override until its parent dependency ships a patched release.
 - [Express authorization matching](express-authorization-matching.md) — security guards must match Express route semantics and reject malformed identifiers.
+- [Claimed profile approval](claimed-profile-approval.md) — verified claimants can configure privately; only Super Admin approval makes the profile public.

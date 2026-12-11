@@ -7,6 +7,7 @@ import { debugLog } from "./debugLog";
 import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
 import { runPropertyModeration } from "./security/property-moderation-service";
 import { installModuleGuards } from "./security/module-guards";
+import { hasUnapprovedAgencyClaim, hiddenProfileIds, isProfilePublic } from "./services/profileClaimApproval";
 import { 
   insertPropertySchema,
   insertClientSchema,
@@ -595,6 +596,26 @@ function publicAgent<T extends {
   return safe;
 }
 
+async function publicAgentList<T extends {
+  id: number; agencyId?: number | null; password?: string | null;
+  invitationToken?: string | null; invitationExpiresAt?: Date | null;
+  sectionVisibility?: unknown; featureTourState?: unknown; lastLoginAt?: Date | null;
+}>(items: T[]) {
+  const [hiddenAgents, hiddenAgencies] = await Promise.all([
+    hiddenProfileIds("agent", items.map(item => item.id)),
+    hiddenProfileIds("agency", items.flatMap(item => item.agencyId ? [item.agencyId] : [])),
+  ]);
+  return items.filter(item => !hiddenAgents.has(item.id)).map(item =>
+    publicAgent(item.agencyId && hiddenAgencies.has(item.agencyId)
+      ? { ...item, agencyId: null, agencyName: null, agencySlug: null }
+      : item));
+}
+
+async function publicAgencyList<T extends { id: number }>(items: T[]) {
+  const hidden = await hiddenProfileIds("agency", items.map(item => item.id));
+  return items.filter(item => !hidden.has(item.id));
+}
+
 // Server-side image compression utility
 async function compressImageToTarget(
   buffer: Buffer, 
@@ -691,8 +712,8 @@ async function compressImageToTarget(
   }
 }
 
-export async function registerRoutes(app: Express): Promise<Server> {
-  registerClaimRoutes(app, { ensureCsrfToken, requireCsrfForStateChange });
+export async function registerRoutes(app: Express, options?: { sendClaimDecisionEmail?: typeof import("./emailService").sendProfileClaimDecision }): Promise<Server> {
+  registerClaimRoutes(app, { ensureCsrfToken, requireCsrfForStateChange, sendDecisionEmail: options?.sendClaimDecisionEmail });
 
   // Archived agencies and their listings remain in the database but are not
   // available through public or operational routes, even with a stale session.
@@ -728,6 +749,52 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   installModuleGuards(app);
+
+  // A verified claim grants private setup, not public visibility. Match Express'
+  // case-insensitive, optional-trailing-slash semantics for every public profile
+  // route; private setup is served separately under /api/claims/mine.
+  app.use(async (req, res, next) => {
+    const path = req.path.replace(/\/+$/, "") || "/";
+    const profile = path.match(/^\/api\/(agents|agencies)\/([^/]+)(?:\/(properties|agents|reviews|contact))?$/i);
+    const team = path.match(/^\/api\/agency-agents\/([^/]+)$/i);
+    const user = (req as any).session?.user as Express.Request["user"];
+    try {
+      if (user && !user.isClient && user.agentType !== "super_admin" && user.agencyId &&
+          await hasUnapprovedAgencyClaim(user.id, user.agencyId)) {
+        (req as any).session.user = { ...user, agencyId: null, agencyName: null, isAdmin: user.agentType === "network_admin" };
+      }
+      if (user && !user.isClient && user.agentType !== "super_admin" &&
+          req.method !== "GET" && /^\/api\/agency-agents(?:\/.*)?$/i.test(path)) {
+        const role = await storage.getAgentRole(user.id);
+        if (role.agencyId && await hasUnapprovedAgencyClaim(user.id, role.agencyId)) {
+          return res.status(403).json({ message: "La agencia debe aprobarse antes de conceder nuevos accesos" });
+        }
+      }
+      if (req.method === "POST" && /^\/api\/(?:agents\/invite|agency-agents)$/i.test(path)) {
+        let agencyId = Number(req.body?.agencyId);
+        if ((!Number.isSafeInteger(agencyId) || agencyId <= 0) && typeof req.body?.agencyUuid === "string") {
+          const [agency] = await db.select({ id: agencyTable.id }).from(agencyTable).where(eq(agencyTable.uuid, req.body.agencyUuid)).limit(1);
+          agencyId = agency?.id ?? 0;
+        }
+        if (agencyId > 0 && !await isProfilePublic("agency", agencyId)) {
+          return res.status(403).json({ message: "La agencia debe aprobarse antes de conceder nuevos accesos" });
+        }
+      }
+      if ((profile && ["GET", "POST"].includes(req.method) && profile[2].toLowerCase() !== "search") || (team && req.method === "GET")) {
+        const type = team || profile![1].toLowerCase() === "agencies" ? "agency" : "agent";
+        const identifier = decodeURIComponent(team ? team[1] : profile![2]);
+        const numeric = parseInt(identifier);
+        const table = type === "agent" ? agentTable : agencyTable;
+        const [record] = await db.select({ id: table.id }).from(table)
+          .where(Number.isNaN(numeric) ? eq(table.slug, identifier) : eq(table.id, numeric)).limit(1);
+        if (record && !await isProfilePublic(type, record.id)) return res.status(404).json({ message: "Perfil no encontrado" });
+      }
+      next();
+    } catch (error) {
+      console.error("Error checking profile approval:", error);
+      res.status(503).json({ message: "No se pudo comprobar la visibilidad del perfil" });
+    }
+  });
 
   // Auth
 
@@ -1010,6 +1077,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           message: "Invitación no válida o expirada" 
         });
       }
+      if (!await isProfilePublic("agency", invitation.agencyId)) {
+        return res.status(403).json({ message: "La agencia está pendiente de aprobación" });
+      }
       
       // Get agency name
       const agency = await storage.getAgencyById(invitation.agencyId);
@@ -1044,6 +1114,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const pendingAgent = await storage.getAgentByInvitationToken(token);
       
       if (pendingAgent) {
+        const pendingRole = await storage.getAgentRole(pendingAgent.id);
+        if (pendingRole.agencyId && !await isProfilePublic("agency", pendingRole.agencyId)) {
+          return res.status(403).json({ message: "La agencia está pendiente de aprobación" });
+        }
         // NEW FLOW: Activate the pending agent (agent was created when invitation was sent)
         console.log('Found pending agent:', pendingAgent.id, 'activating...');
         
@@ -1109,6 +1183,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ 
           message: "Invitación no válida o expirada" 
         });
+      }
+      if (!await isProfilePublic("agency", invitation.agencyId)) {
+        return res.status(403).json({ message: "La agencia está pendiente de aprobación" });
       }
 
       // Check if email already exists
@@ -1203,9 +1280,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/auth/register-agent", (_req, res) => professionalRegistrationDisabled(res));
 
   // Get agencies managed by admin agent
-  app.get("/api/agents/:adminId/agencies", async (req, res) => {
+  app.get("/api/agents/:adminId/agencies", requireAuth, async (req, res) => {
     try {
       const adminId = parseInt(req.params.adminId);
+      if (req.user!.isClient || (req.user!.id !== adminId && req.user!.agentType !== "super_admin")) return res.status(403).json({ message: "No tienes permisos" });
       const agencies = await storage.getAgenciesByAdmin(adminId);
       res.json(agencies);
     } catch (error) {
@@ -1506,6 +1584,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
           authenticatedUser.agentType === "network_admin" ||
           authenticatedUser.agentType === "super_admin";
         agencyId = agentRole.agencyId;
+        if (agencyId && await hasUnapprovedAgencyClaim(authenticatedUser.id, agencyId)) {
+          isAdmin = authenticatedUser.agentType === "network_admin" || authenticatedUser.agentType === "super_admin";
+          agencyId = null;
+        }
 
         if (agencyId) {
           const agency = await storage.getAgencyById(agencyId);
@@ -3254,7 +3336,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const queryString = new URLSearchParams(req.query as Record<string, string>).toString();
       const agents = await storage.searchAgents(queryString);
-      res.json(agents.map(publicAgent));
+      res.json(await publicAgentList(agents));
     } catch (error) {
       console.error('Error searching agents:', error);
       res.status(500).json({ message: "Failed to search agents" });
@@ -3284,7 +3366,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const agents = await storage.getAgencyAgents(agencyId);
       console.log(`Found ${agents.length} agents for agency ${agencyId}`);
 
-      res.json(agents.map(publicAgent));
+      res.json(await publicAgentList(agents));
     } catch (error) {
       console.error(`Error fetching agents for agency: ${error}`);
       res.status(500).json({ message: "Failed to fetch agents for this agency" });
@@ -3499,7 +3581,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       debugLog('Search agents results:', agents.length);
-      res.json(agents.map(publicAgent));
+      res.json(await publicAgentList(agents));
     } catch (error) {
       console.error('Error searching agents:', error);
       res.status(500).json({ message: "Failed to search agents" });
@@ -3645,7 +3727,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Agent not found" });
       }
 
-      res.json(publicAgent(agent));
+      res.json((await publicAgentList([agent]))[0]);
     } catch (error) {
       console.error('Error getting agent details:', error);
       res.status(500).json({ message: "Failed to get agent details" });
@@ -3786,6 +3868,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (req.user!.id !== id && req.user!.agentType !== "super_admin") {
         return res.status(403).json({ message: "No tienes permisos para modificar este usuario" });
       }
+      if (req.user!.agentType !== "super_admin" && !await isProfilePublic("agent", id) &&
+          Object.keys(req.body || {}).some(key => key !== "password")) {
+        return res.status(403).json({ message: "Edita el perfil privado desde tu solicitud pendiente" });
+      }
 
       const parsed = updateAgentProfileSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -3807,6 +3893,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const agentRole = await storage.getAgentRole(updatedUser.id);
       isAdmin = agentRole.role === 'admin';
       agencyId = agentRole.agencyId;
+      if (agencyId && await hasUnapprovedAgencyClaim(updatedUser.id, agencyId)) {
+        isAdmin = updatedUser.agentType === "network_admin";
+        agencyId = null;
+      }
       
       // Get agency details if agent belongs to one
       if (agencyId) {
@@ -3858,7 +3948,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const agencyId = parseInt(req.params.agencyId);
       const agents = await storage.getAgencyAgents(agencyId);
-      res.json(agents.map(publicAgent));
+      res.json(await publicAgentList(agents));
     } catch (error) {
       console.error('Error fetching agency agents:', error);
       res.status(500).json({ message: "Failed to fetch agency agents" });
@@ -4751,12 +4841,15 @@ Gracias!
   });
 
   // API para agencias múltiples
-  app.get("/api/admin/agencies", async (req, res) => {
+  app.get("/api/admin/agencies", requireAuth, async (req, res) => {
     try {
       const adminAgentId = req.query.adminAgentId ? parseInt(req.query.adminAgentId as string) : undefined;
 
       if (!adminAgentId) {
         return res.status(400).json({ message: "Missing adminAgentId parameter" });
+      }
+      if (req.user!.isClient || (req.user!.id !== adminAgentId && req.user!.agentType !== "super_admin")) {
+        return res.status(403).json({ message: "No tienes permisos" });
       }
 
       const agencies = await storage.getAgenciesByAdmin(adminAgentId);
@@ -4907,6 +5000,9 @@ Gracias!
     async (req, res) => {
     try {
       const id = parseInt(req.params.id);
+      if (req.user!.agentType !== "super_admin" && !await isProfilePublic("agency", id)) {
+        return res.status(403).json({ message: "Edita el perfil privado desde tu solicitud pendiente" });
+      }
       const parsed = updateAgencyProfileSchema.safeParse(req.body);
       if (!parsed.success) {
         return res.status(400).json({
@@ -4932,7 +5028,7 @@ Gracias!
       const agencyId = parseInt(req.params.agencyId);
       console.log(`Getting agents for agency ${agencyId}`);
       const agents = await storage.getAgencyAgents(agencyId);
-      res.json(agents.map(publicAgent));
+      res.json(await publicAgentList(agents));
     } catch (error) {
       console.error('Error fetching agency agents:', error);
       res.status(500).json({ message: "Failed to fetch agency agents" });
@@ -6441,7 +6537,7 @@ Gracias!
       }
       
       const networkAgencies = await storage.getAgenciesByNetwork(network.id);
-      res.json(networkAgencies);
+      res.json(await publicAgencyList(networkAgencies));
     } catch (error) {
       console.error("Error getting network agencies:", error);
       res.status(500).json({ error: "Error al obtener agencias" });
@@ -6465,7 +6561,7 @@ Gracias!
       const networkAgents = await storage.getAgentsByNetwork(network.id);
       
       // Remove sensitive data from agents
-      const safeAgents = networkAgents.map(publicAgent);
+      const safeAgents = await publicAgentList(networkAgents);
       res.json(safeAgents);
     } catch (error) {
       console.error("Error getting network agents:", error);

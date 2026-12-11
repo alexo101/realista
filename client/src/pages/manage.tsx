@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { Redirect, useLocation, useRoute, Link } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useUser } from "@/contexts/user-context";
+import { ClaimStatusBanner } from "@/components/ClaimApproval";
 import { useLanguage } from "@/contexts/language-context";
 import { getClientStatuses } from "@/utils/clientStatuses";
 import {
@@ -1477,6 +1478,7 @@ export default function ManagePage() {
             ? `p-2 md:p-3 ${sidebarCollapsed ? "md:left-16 md:pl-2" : "md:left-64"}`
             : `p-4 md:p-6 md:right-40 ${sidebarCollapsed ? "md:left-16" : "md:left-64"}`
         }`}>
+          <ClaimStatusBanner />
           {currentSection === "calendario" && user?.id && (
             <div data-tour="section-calendario" className="max-w-6xl mx-auto">
               <AgentCalendar agentId={user.id} />

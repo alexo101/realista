@@ -77,6 +77,7 @@ export default function ClaimProfilePage() {
         }
         if (data.csrfToken) localStorage.setItem("csrfToken", data.csrfToken);
         await syncSession();
+        if (data.claimCompleted) setDone({ invitedAgents: 0, profileType: data.profileType });
       }
     } catch {
       setMessage(t("claim.err.generic"));
@@ -108,7 +109,7 @@ export default function ClaimProfilePage() {
     }
   };
 
-  const dashboardHref = user?.isClient ? "/perfil-cliente" : user?.agentUuid ? `/gestionar/${user.agentUuid}/calendario` : "/";
+  const dashboardHref = "/mis-solicitudes";
 
   return (
     <div className="min-h-screen flex flex-col pt-16 bg-gradient-to-br from-blue-50 via-white to-green-50">
@@ -139,19 +140,11 @@ export default function ClaimProfilePage() {
             <CardHeader className="text-center">
               <CheckCircle2 className="h-10 w-10 text-green-600 mx-auto mb-2" />
               <CardTitle>{t("claim.page.success_title")}</CardTitle>
-              <CardDescription>{t("claim.page.success_desc")}</CardDescription>
+              <CardDescription>{t("claim.page.pending_desc")}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 text-center">
-              {done.profileType === "agency" && (
-                <>
-                  {done.invitedAgents > 0 && (
-                    <p className="text-sm">{t("claim.page.success_invited", { count: done.invitedAgents })}</p>
-                  )}
-                  <p className="text-sm text-muted-foreground">{t("claim.page.invite_note")}</p>
-                </>
-              )}
               <Link href={dashboardHref}>
-                <Button>{t("claim.page.go_dashboard")}</Button>
+                <Button>{t("claim.page.configure_profile")}</Button>
               </Link>
             </CardContent>
           </Card>

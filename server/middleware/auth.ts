@@ -61,7 +61,9 @@ export const requireAuth = async (
       const network = agent.agentType === "network_admin" && agent.networkId
         ? await storage.getNetworkById(agent.networkId) : undefined;
       const networkId = network && !network.deletedAt ? network.id : null;
-      const activeAgency = agency && !agency.deletedAt ? agency : undefined;
+      const { hasUnapprovedAgencyClaim } = await import("../services/profileClaimApproval");
+      const pendingAgency = agency && await hasUnapprovedAgencyClaim(agent.id, agency.id);
+      const activeAgency = agency && !agency.deletedAt && !pendingAgency ? agency : undefined;
       req.user = {
         ...sessionUser,
         agentType: agent.agentType,
@@ -70,6 +72,7 @@ export const requireAuth = async (
         agencyName: activeAgency?.agencyName ?? null,
         isAdmin: (!!activeAgency && role.role === "admin") || (agent.agentType === "network_admin" && !!networkId) || agent.agentType === "super_admin",
       };
+      (req as any).session.user = req.user;
     } else {
       req.user = sessionUser;
     }
@@ -213,7 +216,14 @@ export const getSectionVisibilityForUser = async (user: SessionUser) => {
     return { visibility: DEFAULT_SECTION_VISIBILITY, agencyId: null, agencyRole: null };
   }
   const { storage } = await import("../storage");
-  return storage.getEffectiveSectionVisibility(user.id);
+  const result = await storage.getEffectiveSectionVisibility(user.id);
+  if (result.agencyId) {
+    const { hasUnapprovedAgencyClaim } = await import("../services/profileClaimApproval");
+    if (await hasUnapprovedAgencyClaim(user.id, result.agencyId)) {
+      return { ...result, agencyId: null, agencyRole: null, visibility: { ...result.visibility, clientSharing: false } };
+    }
+  }
+  return result;
 };
 
 /** Blocks agents whose Super Admin settings hide the given section. */

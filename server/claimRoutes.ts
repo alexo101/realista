@@ -1,7 +1,7 @@
 import type { Express, NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import { storage } from "./storage";
-import { requireAuth } from "./middleware/auth";
+import { requireAuth, requireSuperAdmin } from "./middleware/auth";
 import { hashPassword } from "./security/password";
 import { getPasswordRequirementErrors } from "@shared/password-policy";
 import {
@@ -34,15 +34,20 @@ import {
   ownsAgencyClaim,
   searchClaimableAgencies,
   searchClaimableAgents,
-  setAgentPasswordIfUnset,
   transferAgencyClaim,
   type ProfileType,
 } from "./services/profileClaimStore";
-import { sendClaimSupportNotification, sendProfileClaimEmail } from "./emailService";
+import { sendClaimSupportNotification, sendProfileClaimEmail, sendProfileClaimDecision } from "./emailService";
+import { getClaimSetup, hasUnapprovedAgencyClaim, isProfilePublic, listClaimReviews, resubmitClaim, reviewClaim, saveClaimDraft } from "./services/profileClaimApproval";
+import { db } from "./db";
+import { profileClaims } from "@shared/schema";
+import { eq } from "drizzle-orm";
+import { cache } from "./cache";
 
 interface ClaimRouteDeps {
   ensureCsrfToken: (req: Request) => string;
   requireCsrfForStateChange: (req: Request, res: Response, next: NextFunction) => void;
+  sendDecisionEmail?: typeof sendProfileClaimDecision;
 }
 
 // --- tiny in-memory rate limiter -------------------------------------------
@@ -259,10 +264,10 @@ export function registerClaimRoutes(app: Express, deps: ClaimRouteDeps) {
       const user = await storage.getUserByEmail(token.sentToEmail);
       if (!user) return fail(res, 400, "invalid_token");
 
-      const updated = await setAgentPasswordIfUnset(user.id, await hashPassword(parsed.data.password));
-      if (!updated) {
-        return res.status(409).json({ code: "account_exists", message: "Ya existe una cuenta de Realista con este correo. Inicia sesión para continuar." });
-      }
+      const { claim } = await completeClaim(hashProfileClaimToken(parsed.data.token), { type: "agent", id: user.id }, {
+        passwordHash: await hashPassword(parsed.data.password),
+      });
+      cache.clear();
 
       const role = await storage.getAgentRole(user.id);
       let agencyName: string | null = null;
@@ -270,7 +275,8 @@ export function registerClaimRoutes(app: Express, deps: ClaimRouteDeps) {
         const agency = await storage.getAgencyById(role.agencyId);
         agencyName = agency?.agencyName ?? null;
       }
-      const isAdmin = role.role === "admin" || user.agentType === "network_admin";
+      const pendingAgency = !!role.agencyId && await hasUnapprovedAgencyClaim(user.id, role.agencyId);
+      const isAdmin = (!pendingAgency && role.role === "admin") || user.agentType === "network_admin";
       await new Promise<void>((resolve, reject) => {
         (req as any).session.regenerate((err: any) => (err ? reject(err) : resolve()));
       });
@@ -282,8 +288,8 @@ export function registerClaimRoutes(app: Express, deps: ClaimRouteDeps) {
         isAdmin,
         isClient: false,
         phone: user.phone,
-        agencyId: role.agencyId,
-        agencyName,
+        agencyId: pendingAgency ? null : role.agencyId,
+        agencyName: pendingAgency ? null : agencyName,
         agentType: user.agentType || null,
         networkId: user.networkId || null,
         agentUuid: user.uuid,
@@ -294,8 +300,11 @@ export function registerClaimRoutes(app: Express, deps: ClaimRouteDeps) {
       });
       await storage.touchAgentLastLogin(user.id);
 
-      res.json({ success: true, csrfToken });
+      res.json({ success: true, csrfToken, claimCompleted: true, profileType: claim.profileType, claimId: claim.id });
     } catch (error) {
+      if (error instanceof ClaimConflictError) {
+        return fail(res, error.code === "invalid_token" ? 400 : 409, error.code);
+      }
       console.error("Error registering from claim link:", error);
       res.status(500).json({ message: "No se pudo crear la cuenta." });
     }
@@ -326,10 +335,7 @@ export function registerClaimRoutes(app: Express, deps: ClaimRouteDeps) {
 
         const { claim, token } = await completeClaim(tokenHash, owner);
 
-        let invited = 0;
-        if (token.profileType === "agency") {
-          invited = await inviteAgencyMembers(token.profileId);
-        }
+        cache.clear();
 
         await storage.createAdminAuditLog({
           actorId: owner.type === "agent" ? owner.id : null,
@@ -338,10 +344,10 @@ export function registerClaimRoutes(app: Express, deps: ClaimRouteDeps) {
           targetType: token.profileType,
           targetId: String(token.profileId),
           afterState: { claimId: claim.id, ownerType: owner.type, ownerId: owner.id },
-          metadata: { origin: token.origin, invitedAgents: invited },
+          metadata: { origin: token.origin, invitedAgents: 0 },
         } as any).catch((e: unknown) => console.error("Audit log failed:", e));
 
-        res.json({ success: true, profileType: token.profileType, invitedAgents: invited });
+        res.json({ success: true, profileType: token.profileType, claimId: claim.id, approvalStatus: "pending", invitedAgents: 0 });
       } catch (error) {
         if (error instanceof ClaimConflictError) {
           return fail(res, error.code === "invalid_token" ? 400 : 409, error.code);
@@ -404,13 +410,102 @@ export function registerClaimRoutes(app: Express, deps: ClaimRouteDeps) {
     try {
       const owner = sessionOwner(req)!;
       const claims = await getVerifiedClaimsForOwner(owner.type, owner.id);
+      res.set("Cache-Control", "private, no-store");
       res.json({
         agentProfileClaimed: claims.some((c) => c.profileType === "agent"),
         agencyIds: claims.filter((c) => c.profileType === "agency").map((c) => c.agencyId),
+        claims: (await Promise.all(claims.map(getClaimSetup))).filter(Boolean),
       });
     } catch (error) {
       console.error("Error loading claims:", error);
       res.status(500).json({ message: "No se pudieron cargar las reclamaciones." });
+    }
+  });
+
+  app.patch("/api/claims/mine/:id", requireAuth, requireCsrfForStateChange, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ message: "Identificador inválido" });
+    try {
+      const owner = sessionOwner(req)!;
+      const claim = await saveClaimDraft(id, owner.type, owner.id, req.body);
+      if (!claim) return res.status(404).json({ message: "Solicitud no encontrada" });
+      if (claim.approvalStatus === "approved") cache.clear();
+      return res.json(await getClaimSetup(claim));
+    } catch (error) {
+      if (error instanceof Error && error.message === "invalid_draft") return res.status(400).json({ message: "Datos de perfil no válidos" });
+      console.error("Error saving claim profile:", error);
+      return res.status(500).json({ message: "No se pudo guardar el perfil" });
+    }
+  });
+
+  app.post("/api/claims/mine/:id/resubmit", requireAuth, requireCsrfForStateChange, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ message: "Identificador inválido" });
+    try {
+      const owner = sessionOwner(req)!;
+      const claim = await resubmitClaim(id, owner.type, owner.id);
+      if (!claim) return res.status(409).json({ message: "No se puede reenviar esta solicitud" });
+      return res.json(await getClaimSetup(claim));
+    } catch (error) {
+      console.error("Error resubmitting claim:", error);
+      return res.status(500).json({ message: "No se pudo reenviar la solicitud" });
+    }
+  });
+
+  app.get("/api/super-admin/profile-claims", requireAuth, requireSuperAdmin, async (req, res) => {
+    try {
+      const query = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 100) : "";
+      const status = typeof req.query.status === "string" ? req.query.status : "pending";
+      const parsedPage = Number(req.query.page ?? 1);
+      const page = Number.isSafeInteger(parsedPage) && parsedPage > 0 ? Math.min(parsedPage, 10000) : 1;
+      const items = await listClaimReviews(query, status, page);
+      const withOwners = items.map(({ claimantName, claimantSurname, claimantEmail, ...item }) => ({
+        ...item, claimant: claimantEmail ? { name: claimantName, surname: claimantSurname, email: claimantEmail } : null,
+      }));
+      res.json({ items: withOwners });
+    } catch (error) {
+      console.error("Error listing profile claims:", error);
+      res.status(500).json({ message: "No se pudieron cargar las solicitudes" });
+    }
+  });
+
+  app.get("/api/super-admin/profile-claims/:id", requireAuth, requireSuperAdmin, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ message: "Identificador inválido" });
+    try {
+      const [claim] = await db.select().from(profileClaims).where(eq(profileClaims.id, id)).limit(1);
+      if (!claim || claim.status !== "verified") return res.status(404).json({ message: "Solicitud no encontrada" });
+      res.set("Cache-Control", "private, no-store");
+      res.json(await getClaimSetup(claim));
+    } catch (error) {
+      console.error("Error loading claim for review:", error);
+      res.status(500).json({ message: "No se pudo cargar la solicitud" });
+    }
+  });
+
+  app.post("/api/super-admin/profile-claims/:id/review", requireAuth, requireSuperAdmin, requireCsrfForStateChange, async (req, res) => {
+    const id = Number(req.params.id);
+    const input = z.object({ decision: z.enum(["approved", "rejected"]), reason: z.string().trim().max(2000).optional() })
+      .refine(value => value.decision !== "rejected" || !!value.reason, { message: "Indica un motivo" }).safeParse(req.body);
+    if (!Number.isSafeInteger(id) || id <= 0 || !input.success) return res.status(400).json({ message: "Datos de revisión no válidos" });
+    try {
+      const claim = await reviewClaim(id, input.data.decision, input.data.reason ?? null, { id: req.user!.id, email: req.user!.email });
+      if (!claim) return res.status(409).json({ message: "La solicitud ya fue revisada" });
+      cache.clear();
+      let emailSent = false;
+      try {
+        const owner = claim.ownerUserType === "agent" ? await storage.getAgentById(claim.ownerUserId) : await storage.getClient(claim.ownerUserId);
+        emailSent = owner?.email ? await (deps.sendDecisionEmail ?? sendProfileClaimDecision)(owner.email, input.data.decision, input.data.reason) : false;
+      } catch (error) {
+        console.error("Unable to notify claimant of review decision:", error);
+      }
+      if (claim.profileType === "agency" && claim.agencyId && input.data.decision === "approved") {
+        void inviteAgencyMembers(claim.agencyId).catch(error => console.error("Error inviting agency members:", error));
+      }
+      res.json({ success: true, status: claim.approvalStatus, emailSent });
+    } catch (error) {
+      console.error("Error reviewing profile claim:", error);
+      res.status(500).json({ message: "No se pudo revisar la solicitud" });
     }
   });
 
@@ -429,6 +524,7 @@ export function registerClaimRoutes(app: Express, deps: ClaimRouteDeps) {
         const user = req.user!;
         const agency = await getAgencyByUuid(String(req.params.uuid));
         if (!agency) return fail(res, 404, "profile_not_found");
+        if (!await isProfilePublic("agency", agency.id)) return res.status(403).json({ message: "La agencia debe aprobarse antes de transferirla" });
 
         const isSuperAdmin = user.agentType === "super_admin";
         const isOwner = !user.isClient && (await ownsAgencyClaim("agent", user.id, agency.id));

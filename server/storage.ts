@@ -1,6 +1,7 @@
 import { db, pool } from "./db";
 import { cache } from "./cache";
 import { debugLog } from "./debugLog";
+import { publicAgentCondition, publicAgencyCondition } from "./services/profileClaimApproval";
 import {
   eq,
   sql,
@@ -785,7 +786,7 @@ export class DatabaseStorage implements IStorage {
       debugLog(`Buscando agentes con params: showAll=${showAll}, agentName=${agentName}, neighborhoods=${neighborhoodsStr}`);
 
       // Collect all WHERE conditions first (like searchAgencies)
-      const conditions: any[] = [];
+      const conditions: any[] = [publicAgentCondition()];
 
       // Filtrar por nombre o apellido de agente si se proporciona
       if (agentName && agentName.trim() !== "") {
@@ -934,7 +935,7 @@ export class DatabaseStorage implements IStorage {
       debugLog(`Buscando agencias con params: showAll=${showAll}, agencyName=${agencyName}, neighborhoods=${neighborhoodsStr}, city=${city}`);
 
       // Collect all WHERE conditions first
-      const conditions: any[] = [isNull(agencies.deletedAt)];
+      const conditions: any[] = [isNull(agencies.deletedAt), publicAgencyCondition()];
 
       // Filter by city if provided
       if (city && city.trim() !== "") {
@@ -3397,7 +3398,7 @@ export class DatabaseStorage implements IStorage {
       })
       .from(clientFavoriteAgents)
       .innerJoin(agents, eq(clientFavoriteAgents.agentId, agents.id))
-      .where(eq(clientFavoriteAgents.clientId, clientId));
+      .where(and(eq(clientFavoriteAgents.clientId, clientId), publicAgentCondition()));
 
     return favorites;
   }
@@ -3491,7 +3492,7 @@ export class DatabaseStorage implements IStorage {
       })
       .from(clientFavoriteAgencies)
       .innerJoin(agencies, eq(agencies.id, clientFavoriteAgencies.agencyId))
-      .where(and(eq(clientFavoriteAgencies.clientId, clientId), isNull(agencies.deletedAt)));
+      .where(and(eq(clientFavoriteAgencies.clientId, clientId), isNull(agencies.deletedAt), publicAgencyCondition()));
 
     return favorites;
   }

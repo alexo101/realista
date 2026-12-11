@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { ClaimStatusBanner } from "@/components/ClaimApproval";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -1768,6 +1769,7 @@ export default function ClientProfile() {
             ? `p-2 md:p-3 ${sidebarCollapsed ? "md:left-16 md:pl-2" : "md:left-64"}`
             : `p-4 md:p-6 md:right-40 ${sidebarCollapsed ? "md:left-16" : "md:left-64"}`
         }`}>
+          <ClaimStatusBanner />
           <div className={currentSection === "mensajes" ? "w-full h-full" : "max-w-6xl mx-auto"}>
             {renderMainContent()}
           </div>
