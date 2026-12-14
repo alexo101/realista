@@ -181,7 +181,7 @@ export function GoogleMapsPropertyMap({
       if (isVisible) visibleCount++;
 
       // Create custom marker with price label
-      const markerColor = property.operationType.toLowerCase() === 'venta' ? '#ef4444' : '#3b82f6';
+      const markerColor = (property.operationType || "").toLowerCase() === 'venta' ? '#ef4444' : '#3b82f6';
       
       // Create custom marker with house icon and price
       const marker = new window.google.maps.Marker({
@@ -198,7 +198,7 @@ export function GoogleMapsPropertyMap({
                 <!-- Price badge -->
                 <rect x="5" y="50" width="50" height="20" rx="10" fill="white" stroke="${markerColor}" stroke-width="2"/>
                 <text x="30" y="63" text-anchor="middle" font-family="Arial, sans-serif" font-size="10" font-weight="bold" fill="${markerColor}">
-                  €${property.price >= 1000 ? Math.round(property.price/1000) + 'K' : property.price}
+                  €${(property.price ?? 0) >= 1000 ? Math.round((property.price ?? 0)/1000) + 'K' : (property.price ?? 0)}
                 </text>
               </g>
             </svg>
@@ -206,7 +206,7 @@ export function GoogleMapsPropertyMap({
           scaledSize: new window.google.maps.Size(60, 80),
           anchor: new window.google.maps.Point(30, 80)
         },
-        title: `${property.title || property.address} - €${property.price.toLocaleString()}`
+        title: `${property.title || property.address} - €${(property.price ?? 0).toLocaleString()}`
       });
 
       // Create info window content with image carousel
@@ -319,7 +319,7 @@ export function GoogleMapsPropertyMap({
             
             <!-- Price -->
             <div style="font-size: 20px; font-weight: 700; color: ${markerColor}; margin-bottom: 10px;">
-              €${property.price.toLocaleString('es-ES')}${property.operationType === 'Alquiler' ? '<span style="font-size: 13px; font-weight: 400; color: #6b7280;">/mes</span>' : ''}
+              €${(property.price ?? 0).toLocaleString('es-ES')}${property.operationType === 'Alquiler' ? '<span style="font-size: 13px; font-weight: 400; color: #6b7280;">/mes</span>' : ''}
             </div>
             
             <!-- Features Row -->
@@ -452,7 +452,7 @@ export function GoogleMapsPropertyMap({
               </p>
               <div className="flex items-center gap-4">
                 <span className="text-xl font-bold text-blue-600">
-                  €{selectedProperty.price.toLocaleString()}
+                  €{(selectedProperty.price ?? 0).toLocaleString()}
                 </span>
                 <span className="text-sm bg-gray-100 px-2 py-1 rounded">
                   {selectedProperty.operationType}

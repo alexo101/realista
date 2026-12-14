@@ -157,7 +157,7 @@ export function PropertyMap({ properties, neighborhood, className }: PropertyMap
                 />
                 {/* Price label */}
                 <div className="absolute -top-10 left-1/2 transform -translate-x-1/2 bg-white shadow-md rounded px-2 py-1 text-xs font-medium opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
-                  {property.price.toLocaleString()}€
+                  {(property.price ?? 0).toLocaleString()}€
                 </div>
               </div>
             </div>
@@ -227,11 +227,11 @@ export function PropertyMap({ properties, neighborhood, className }: PropertyMap
             
             <div className="flex items-center justify-between">
               <span className="text-2xl font-bold text-primary">
-                {selectedProperty.price.toLocaleString()}€
+                {(selectedProperty.price ?? 0).toLocaleString()}€
               </span>
               {selectedProperty.superficie && (
                 <span className="text-gray-500">
-                  {Math.round(selectedProperty.price / selectedProperty.superficie)}€/m²
+                  {Math.round((selectedProperty.price ?? 0) / selectedProperty.superficie)}€/m²
                 </span>
               )}
             </div>

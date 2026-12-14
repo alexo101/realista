@@ -2244,6 +2244,8 @@ export default function ManagePage() {
                   ) : (
                     /* Use regular form for editing published properties */
                     (<PropertyForm 
+                      formContext={(editingProperty as any)?.formContext}
+                      propertyUuid={editingProperty?.uuid}
                       onSubmit={async (data) => {
                         await updatePropertyMutation.mutateAsync(data);
                       }}
@@ -2284,13 +2286,17 @@ export default function ManagePage() {
                         city: editingProperty.city || null,
                         district: editingProperty.district || null,
                         reference: editingProperty.reference,
+                        uuid: editingProperty.uuid,
+                        units: (editingProperty as any).units,
+                        numberOfFloors: editingProperty.numberOfFloors,
+                        additionalInformation: editingProperty.additionalInformation,
                         operationType: editingProperty.operationType as "Venta" | "Alquiler",
                         features: editingProperty.features || [],
                         availability: editingProperty.availability || "Inmediatamente",
                         availabilityDate: editingProperty.availabilityDate ? new Date(editingProperty.availabilityDate) : undefined,
                         mainImageIndex: editingProperty.mainImageIndex || 0,
                         hideAddress: editingProperty.hideAddress ?? true
-                      } : undefined}
+                      } as any : undefined}
                       isEditing={true}
                     />)
                   )}
@@ -2356,7 +2362,7 @@ export default function ManagePage() {
                                     </div>
                                   </TableCell>
                                   <TableCell className="font-semibold text-primary">
-                                    €{property.price?.toLocaleString()}
+                                    {property.price != null ? `€${property.price.toLocaleString()}` : "—"}
                                   </TableCell>
                                   <TableCell>
                                     <Badge variant="outline" className={
@@ -2473,8 +2479,8 @@ export default function ManagePage() {
                               <PropertyModerationNotice property={property} compact />
 
                               <div className="flex items-center gap-1.5 mb-1">
-                                <p className="text-lg font-bold text-primary">€{property.price?.toLocaleString()}</p>
-                                {property.previousPrice && property.previousPrice > property.price && (
+                                <p className="text-lg font-bold text-primary">{property.price != null ? `€${property.price.toLocaleString()}` : "—"}</p>
+                                {property.previousPrice && property.price != null && property.previousPrice > property.price && (
                                   <span className="text-xs font-medium text-red-600">
                                     {Math.round(((property.previousPrice - property.price) / property.previousPrice) * 100)}% ↓
                                   </span>
@@ -2483,7 +2489,7 @@ export default function ManagePage() {
                               
                               {property.superficie && (
                                 <p className="text-xs font-medium text-gray-800 mb-1">
-                                  {Math.round(property.price / property.superficie)}€/m²
+                                  {property.price != null && property.superficie ? `${Math.round(property.price / property.superficie)}€/m²` : ""}
                                 </p>
                               )}
                               

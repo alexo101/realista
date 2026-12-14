@@ -2499,7 +2499,7 @@ export class DatabaseStorage implements IStorage {
     const propertyWithSlug = {
       ...property,
       slug: property.title && property.neighborhood 
-        ? generatePropertySlug(property.title, property.neighborhood, property.reference)
+        ? generatePropertySlug(property.title, property.neighborhood, property.reference || undefined)
         : undefined
     };
     
@@ -2510,10 +2510,10 @@ export class DatabaseStorage implements IStorage {
     
     if (newProperty.title && newProperty.neighborhood && !newProperty.slug) {
       const finalSlug = generatePropertySlug(
-        newProperty.title, 
-        newProperty.neighborhood, 
-        newProperty.reference, 
-        newProperty.uuid
+        newProperty.title,
+        newProperty.neighborhood,
+        newProperty.reference || undefined,
+        newProperty.uuid,
       );
       const [updatedProperty] = await db
         .update(properties)
@@ -2548,13 +2548,13 @@ export class DatabaseStorage implements IStorage {
     
     // Handle price change tracking: only when price is explicitly provided
     if (currentProperty && propertyToUpdate.price !== undefined) {
-      const newPrice = propertyToUpdate.price as number;
+      const newPrice = propertyToUpdate.price as number | null;
       const currentPrice = currentProperty.price;
-      
-      if (newPrice < currentPrice) {
+
+      if (typeof newPrice === "number" && typeof currentPrice === "number" && newPrice < currentPrice) {
         // Price decreased - save old price as previousPrice
         propertyToUpdate.previousPrice = currentPrice;
-      } else if (newPrice > currentPrice) {
+      } else if (typeof newPrice === "number" && typeof currentPrice === "number" && newPrice > currentPrice) {
         // Price increased - clear previousPrice (no longer a price drop)
         propertyToUpdate.previousPrice = null;
       }

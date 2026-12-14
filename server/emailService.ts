@@ -652,7 +652,7 @@ export async function sendReviewConfirmationEmail(
 // Interface for property info in email
 interface PropertyForEmail {
   uuid: string;
-  title: string;
+  title: string | null;
   address: string;
   price: number | null;
   type: string;

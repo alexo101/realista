@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -14,6 +15,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -43,6 +45,19 @@ import { Calendar } from "@/components/ui/calendar";
 import { format } from "date-fns";
 import { enUS, es, fr, it } from "date-fns/locale";
 import { CalendarIcon } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { BuildingPropertyForm } from "./BuildingPropertyForm";
+import { PropertyDocumentsPanel } from "./PropertyDocumentsPanel";
+import {
+  FEATURE_GROUPS,
+  FLOOR_LEVELS,
+  fieldVisible,
+  isListingReady,
+  nearestVisibleStep,
+  resolveFormPresentation,
+  type FormStepId,
+} from "@shared/property-form-rules";
+import type { AgencyBusinessType } from "@shared/schema";
 
 const propertyTypes = [
   "Vivienda",
@@ -64,7 +79,7 @@ const housingTypes = [
 ] as const;
 
 const escaleraOptions = ["A", "B", "C"] as const;
-const plantaOptions = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"] as const;
+const plantaOptions = FLOOR_LEVELS;
 const puertaOptions = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J"] as const;
 const availabilityOptions = ["Inmediatamente", "A partir de"] as const;
 const propertyConditionOptions = ["Obra nueva", "Buen estado", "A reformar", "Reformado"] as const;
@@ -188,9 +203,16 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
   const { user} = useUser();
   const { t, language } = useLanguage();
   const dateLocale = { es, en: enUS, fr, it }[language];
-  const schemas = createStepSchemas(t);
-  const [currentStep, setCurrentStep] = useState(1);
+  const contextQuery = useQuery({
+    queryKey: ["/api/property-form-context"],
+    queryFn: () => apiRequest("GET", "/api/property-form-context"),
+    enabled: !ownerMode && !initialData?.formContext,
+  });
+  const businessType = (initialData?.formContext?.businessType ?? contextQuery.data?.businessType ?? null) as AgencyBusinessType | null;
+  const [showAllDetails, setShowAllDetails] = useState(false);
+  const [stepId, setStepId] = useState<FormStepId>("basic");
   const [propertyId, setPropertyId] = useState<string | null>(initialData?.uuid || null);
+  const [keptUnits, setKeptUnits] = useState<any[]>(initialData?.units || []);
   const [isGeneratingDescription, setIsGeneratingDescription] = useState(false);
   const [localNeighborhood, setLocalNeighborhood] = useState<string | undefined>(initialData?.neighborhood);
   const [isAddressValid, setIsAddressValid] = useState<boolean>(!!initialData?.address);
@@ -205,28 +227,8 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
       : undefined,
   } : null;
 
-  const steps = [
-    { id: 1, name: t("propertyForm.section.basic_info"), completed: currentStep > 1 },
-    { id: 2, name: t("propertyForm.section.location"), completed: currentStep > 2 },
-    { id: 3, name: t("propertyForm.section.features"), completed: currentStep > 3 },
-    { id: 4, name: t("propertyForm.section.images"), completed: currentStep > 4 },
-    { id: 5, name: t("propertyForm.section.description"), completed: currentStep > 5 },
-  ];
-
-  const completionPercentage = ((currentStep - 1) / 5) * 100;
-
   const form = useForm<any>({
-    resolver: zodResolver(
-      currentStep === 1
-        ? schemas.step1Schema
-        : currentStep === 2
-        ? schemas.step2Schema
-        : currentStep === 3
-        ? schemas.step3Schema
-        : currentStep === 4
-        ? schemas.step4Schema
-        : schemas.step5Schema
-    ),
+    resolver: zodResolver(z.object({}).passthrough()),
     defaultValues: processedInitialData || {
       reference: "",
       type: undefined as any,
@@ -259,23 +261,72 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
       mainImageIndex: -1,
       title: "",
       description: "",
+      numberOfFloors: "",
+      additionalInformation: "",
     },
   });
+
+  const selectedType = form.watch("type");
+  const presentation = resolveFormPresentation({
+    businessType: ownerMode ? null : businessType,
+    propertyType: selectedType,
+    showAllDetails,
+  });
+  const stepLabels: Record<FormStepId, string> = {
+    basic: t("propertyForm.section.basic_info"),
+    location: t("propertyForm.section.location"),
+    characteristics: t("propertyForm.section.characteristics"),
+    operational: t("propertyForm.section.operational"),
+    features: t("propertyForm.section.features"),
+    images: t("propertyForm.section.images"),
+    description: t("propertyForm.section.description"),
+  };
+  const steps = presentation.steps.map((id, index) => ({
+    id: index + 1,
+    name: stepLabels[id],
+    completed: presentation.steps.indexOf(stepId) > index,
+  }));
+  const stepIndex = Math.max(0, presentation.steps.indexOf(stepId));
+  const activeStep = presentation.steps[stepIndex] ?? "basic";
+  const completionPercentage = presentation.steps.length <= 1
+    ? 0
+    : (stepIndex / (presentation.steps.length - 1)) * 100;
+  const show = (field: Parameters<typeof fieldVisible>[1]) => fieldVisible(presentation, field);
+
+  useEffect(() => {
+    setStepId((current) => {
+      if (presentation.steps.includes(current)) return current;
+      const mapped: FormStepId = current === "characteristics" || current === "operational"
+        ? "features"
+        : current === "features" || current === "images" || current === "description"
+          ? "operational"
+          : current;
+      return nearestVisibleStep(presentation.steps, mapped);
+    });
+  }, [presentation.steps.join("|")]);
+
+  const toPayload = (formData: any, extras: Record<string, unknown>) => {
+    const price = formData.price === "" || formData.price == null ? null : Number(formData.price);
+    const { parentPropertyUuid, businessType: ignoredBusinessType, formContext, units, ...rest } = formData;
+    return {
+      ...rest,
+      price: Number.isFinite(price as number) ? price : null,
+      title: typeof formData.title === "string" && formData.title.trim() ? formData.title : null,
+      description: typeof formData.description === "string" && formData.description.trim() ? formData.description : null,
+      operationType: formData.operationType || null,
+      bedrooms: formData.bedrooms ? Number(formData.bedrooms) : null,
+      bathrooms: formData.bathrooms ? Number(formData.bathrooms) : null,
+      superficie: formData.superficie ? Number(formData.superficie) : null,
+      numberOfFloors: formData.numberOfFloors === "" || formData.numberOfFloors == null ? null : Number(formData.numberOfFloors),
+      ...(ownerMode ? {} : { agentId: user?.id, agencyId: user?.agencyId || null }),
+      ...extras,
+    };
+  };
 
   // Create/update property mutation
   const savePropertyMutation = useMutation({
     mutationFn: async (data: any) => {
-      // Ensure price is a number, agentId and agencyId are included
-      const payload = {
-        ...data,
-        price: typeof data.price === 'string' ? Number(data.price) : data.price,
-        ...(ownerMode
-          ? {}
-          : {
-              agentId: user?.id,
-              agencyId: user?.agencyId || null,
-            }),
-      };
+      const payload = data;
       
       if (ownerMode) {
         return await apiRequest(propertyId ? "PATCH" : "POST", "/api/client/property", payload);
@@ -354,18 +405,10 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
     if (!propertyId) return; // No property to save yet
     
     const formData = form.getValues();
-    const draftData = {
-      ...formData,
-      price: Number(formData.price),
-      bedrooms: formData.bedrooms ? Number(formData.bedrooms) : undefined,
-      bathrooms: formData.bathrooms ? Number(formData.bathrooms) : undefined,
-      superficie: formData.superficie ? Number(formData.superficie) : undefined,
-      ...(ownerMode ? {} : { agentId: user?.id, agencyId: user?.agencyId || null }),
+    const draftData = toPayload(formData, {
       isDraft: true,
       isActive: false,
-      title: formData.title || "Borrador - Título pendiente",
-      description: formData.description || "Borrador - Información pendiente",
-    };
+    });
 
     try {
       await savePropertyMutation.mutateAsync(draftData);
@@ -380,20 +423,30 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
     // Validate only fields relevant to current step
     let fieldsToValidate: string[] = [];
     
-    if (currentStep === 1) {
-      fieldsToValidate = ["type", "operationType", "price"];
-    } else if (currentStep === 2) {
+    if (activeStep === "basic") {
+      fieldsToValidate = ["type"];
+      if (show("operationType")) fieldsToValidate.push("operationType", "price");
+    } else if (activeStep === "location") {
       fieldsToValidate = ["address", "neighborhood"];
     }
-    // Step 3, 4 have no required fields - skip validation
     
     if (fieldsToValidate.length > 0) {
-      const isValid = await form.trigger(fieldsToValidate as any);
-      if (!isValid) return;
+      const values = form.getValues();
+      if (fieldsToValidate.includes("type") && !values.type) return;
+      if (fieldsToValidate.includes("operationType") && !values.operationType) {
+        toast({ title: t("propertyForm.toast.incomplete_fields"), description: t("propertyForm.validation.required"), variant: "destructive" });
+        return;
+      }
+      if (fieldsToValidate.includes("price") && !(Number(values.price) >= 1)) {
+        toast({ title: t("propertyForm.toast.incomplete_fields"), description: t("propertyForm.validation.price_required"), variant: "destructive" });
+        return;
+      }
+      if (fieldsToValidate.includes("address") && !values.address) return;
+      if (fieldsToValidate.includes("neighborhood") && !values.neighborhood) return;
     }
 
-    // On Step 2, validate that a valid address was selected from suggestions
-    if (currentStep === 2 && !isAddressValid) {
+    // On location, validate that a valid address was selected from suggestions
+    if (activeStep === "location" && !isAddressValid) {
       toast({
         title: t("propertyForm.toast.address_required"),
         description: t("propertyForm.toast.address_required_desc"),
@@ -402,22 +455,14 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
       return;
     }
 
-    if (currentStep === 2) {
-      // After step 2, create the property (only if it doesn't exist yet)
+    if (activeStep === "location") {
+      // After location, create the draft once. Later steps update the same record.
       const isFirstTimeCreating = !propertyId;
       const formData = form.getValues();
-      const propertyData = {
-        ...formData,
-        price: Number(formData.price),
-        bedrooms: formData.bedrooms ? Number(formData.bedrooms) : undefined,
-        bathrooms: formData.bathrooms ? Number(formData.bathrooms) : undefined,
-        superficie: formData.superficie ? Number(formData.superficie) : undefined,
-        ...(ownerMode ? {} : { agentId: user?.id, agencyId: user?.agencyId || null }),
+      const propertyData = toPayload(formData, {
         isDraft: true,
         isActive: false,
-        title: "Borrador - Título pendiente",
-        description: "Borrador - Información pendiente",
-      };
+      });
 
       try {
         await savePropertyMutation.mutateAsync(propertyData);
@@ -430,7 +475,7 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
           });
         }
         
-        setCurrentStep(currentStep + 1);
+        setStepId(presentation.steps[stepIndex + 1] ?? activeStep);
       } catch (error) {
         toast({
           title: t("common.error"),
@@ -438,22 +483,38 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
           variant: "destructive",
         });
       }
-    } else if (currentStep < 5) {
-      // Auto-save before moving to next step (steps 3, 4)
-      if (currentStep >= 3) {
+    } else if (stepIndex < presentation.steps.length - 1) {
+      if (propertyId) {
         await autoSaveDraft();
       }
-      setCurrentStep(currentStep + 1);
+      setStepId(presentation.steps[stepIndex + 1]);
     }
   };
 
   const handlePrevious = async () => {
-    if (currentStep > 1) {
-      // Auto-save before going back (steps 3, 4, 5)
-      if (currentStep >= 3 && propertyId) {
+    if (stepIndex > 0) {
+      if (propertyId && stepIndex > presentation.steps.indexOf("location")) {
         await autoSaveDraft();
       }
-      setCurrentStep(currentStep - 1);
+      setStepId(presentation.steps[stepIndex - 1]);
+    }
+  };
+
+  const handlePrivateSave = async () => {
+    if (!form.getValues("address") || !form.getValues("neighborhood") || !form.getValues("type")) {
+      toast({ title: t("propertyForm.toast.incomplete_fields"), description: t("propertyForm.toast.required_fields"), variant: "destructive" });
+      return;
+    }
+    const keepPublic = Boolean(initialData && initialData.isDraft === false && (initialData.moderationRequestedActive ?? initialData.isActive));
+    try {
+      await savePropertyMutation.mutateAsync(toPayload(form.getValues(), {
+        isDraft: false,
+        isActive: keepPublic,
+      }));
+      toast({ title: t("propertyForm.toast.inventory_saved"), description: t("propertyForm.toast.inventory_saved_desc") });
+      onClose();
+    } catch (error) {
+      toast({ title: t("common.error"), description: t("propertyForm.toast.publish_error"), variant: "destructive" });
     }
   };
 
@@ -475,21 +536,20 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
     }
     
     // Check if housingType is required (when type is "Vivienda")
-    const propertyType = form.getValues("type");
-    const housingType = form.getValues("housingType");
-    if (propertyType === "Vivienda" && !housingType) {
-      toast({
-        title: t("propertyForm.toast.incomplete_fields"),
-        description: t("propertyForm.toast.housing_type_required"),
-        variant: "destructive",
-      });
-      return;
-    }
-    
-    // Trigger validation for all fields
-    const isValid = await form.trigger();
-    
-    if (!isValid) {
+    const formData = form.getValues();
+    if (!isListingReady({
+      type: formData.type,
+      housingType: formData.housingType,
+      address: formData.address,
+      neighborhood: formData.neighborhood,
+      operationType: formData.operationType,
+      price: formData.price === "" || formData.price == null ? null : Number(formData.price),
+      title: formData.title,
+      description: formData.description,
+      imageUrls: formData.imageUrls,
+    })) {
+      const isValid = false;
+      if (!isValid) {
       // Get form errors to show user what's missing
       const errors = form.formState.errors;
       console.log("Form validation errors:", errors);
@@ -513,14 +573,12 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
         variant: "destructive",
       });
       return;
+      }
     }
 
-    const formData = form.getValues();
-    const finalData = {
-      ...formData,
-      isDraft: false, // Mark as complete
-      // isActive comes from form value (Visibilidad radio button)
-    };
+    const finalData = toPayload(form.getValues(), {
+      isDraft: false,
+    });
 
     try {
       const result = await savePropertyMutation.mutateAsync(finalData);
@@ -549,17 +607,52 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
     form.setValue("mainImageIndex", mainImageIndex);
   };
 
+  const structuredBuilding = Boolean(initialData?.formContext?.structuredBuilding || initialData?.units?.length);
+  const showBuildingWorkflow = structuredBuilding || (!propertyId && selectedType === "Edificios");
+  if (showBuildingWorkflow && !ownerMode) {
+    return (
+      <BuildingPropertyForm
+        initialBuilding={form.getValues()}
+        initialUnits={keptUnits}
+        propertyUuid={propertyId}
+        businessType={businessType}
+        onClose={onClose}
+        onChangeType={(type, values, nextUnits) => {
+          setKeptUnits(nextUnits);
+          Object.entries(values).forEach(([key, value]) => {
+            form.setValue(key as any, value);
+          });
+          form.setValue("type", type);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="space-y-6">
+      {presentation.canExpand && (
+        <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
+          <div>
+            <Label htmlFor="show-all-property-details" className="text-base">{t("propertyForm.mode.show_all")}</Label>
+            <p className="text-sm text-muted-foreground">{t("propertyForm.mode.show_all_help")}</p>
+          </div>
+          <Switch
+            id="show-all-property-details"
+            checked={showAllDetails}
+            onCheckedChange={setShowAllDetails}
+            data-testid="switch-show-all-property-details"
+          />
+        </div>
+      )}
       <PropertyFormStepper
-        currentStep={currentStep}
+        currentStep={stepIndex + 1}
         steps={steps}
         completionPercentage={completionPercentage}
       />
       <Form {...form}>
         <form className="space-y-6">
           {/* Step 1: Basic information */}
-          {currentStep === 1 && (
+          {activeStep === "basic" && (
             <div className="space-y-6">
               <h2 className="text-2xl font-bold">{t("propertyForm.section.basic_info")}</h2>
 
@@ -583,7 +676,7 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                   )}
                 />
 
-                <FormField
+                {show("operationType") && <FormField
                   control={form.control}
                   name="operationType"
                   render={({ field }) => (
@@ -603,9 +696,9 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                       <FormMessage />
                     </FormItem>
                   )}
-                />
+                />}
 
-                <FormField
+                {show("price") && <FormField
                   control={form.control}
                   name="price"
                   render={({ field }) => (
@@ -622,7 +715,7 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                       <FormMessage />
                     </FormItem>
                   )}
-                />
+                />}
               </div>
 
               {/* Row 2: Tipo de inmueble, Tipo de vivienda, Planta */}
@@ -633,12 +726,7 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>{t("propertyForm.label.property_type")}</FormLabel>
-                      <Select onValueChange={(value) => {
-                        field.onChange(value);
-                        if (value !== "Vivienda") {
-                          form.setValue("housingType", undefined);
-                        }
-                      }} value={field.value}>
+                      <Select                       onValueChange={field.onChange} value={field.value}>
                         <FormControl>
                           <SelectTrigger data-testid="select-type">
                             <SelectValue placeholder={t("propertyForm.placeholder.select_type")} />
@@ -657,7 +745,7 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                   )}
                 />
 
-                {form.watch("type") === "Vivienda" && (
+                {show("housingType") && (
                   <FormField
                     control={form.control}
                     name="housingType"
@@ -684,7 +772,7 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                   />
                 )}
 
-                <FormField
+                {show("planta") && <FormField
                   control={form.control}
                   name="planta"
                   render={({ field }) => (
@@ -707,12 +795,12 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                       <FormMessage />
                     </FormItem>
                   )}
-                />
+                />}
               </div>
 
               {/* Row 3: Superficie, Habitaciones, Baños */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <FormField
+                {show("superficie") && <FormField
                   control={form.control}
                   name="superficie"
                   render={({ field }) => (
@@ -731,9 +819,9 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                       <FormMessage />
                     </FormItem>
                   )}
-                />
+                />}
 
-                <FormField
+                {show("bedrooms") && <FormField
                   control={form.control}
                   name="bedrooms"
                   render={({ field }) => (
@@ -759,9 +847,9 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                       <FormMessage />
                     </FormItem>
                   )}
-                />
+                />}
 
-                <FormField
+                {show("bathrooms") && <FormField
                   control={form.control}
                   name="bathrooms"
                   render={({ field }) => (
@@ -787,13 +875,43 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                       <FormMessage />
                     </FormItem>
                   )}
-                />
+                />}
               </div>
+
+              {show("puerta") && (
+                <FormField
+                  control={form.control}
+                  name="puerta"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{selectedType === "Parking" ? t("propertyForm.label.parking_space") : t("propertyForm.label.unit_identifier")}</FormLabel>
+                      <FormControl>
+                        <Input {...field} value={field.value ?? ""} data-testid="input-unit-identifier" />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
+              {show("numberOfFloors") && (
+                <FormField
+                  control={form.control}
+                  name="numberOfFloors"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t("propertyForm.label.number_of_floors")}</FormLabel>
+                      <FormControl>
+                        <Input {...field} value={field.value ?? ""} type="number" data-testid="input-number-of-floors" />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+              )}
             </div>
           )}
 
           {/* Step 2: Location */}
-          {currentStep === 2 && (
+          {activeStep === "location" && (
             <div className="space-y-6">
               <h2 className="text-2xl font-bold">{t("propertyForm.section.location")}</h2>
 
@@ -965,11 +1083,17 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
           )}
 
           {/* Step 3: Features */}
-          {currentStep === 3 && (
+          {(activeStep === "features" || activeStep === "characteristics" || activeStep === "operational") && (
             <div className="space-y-6">
-              <h2 className="text-2xl font-bold">{t("propertyForm.section.features")}</h2>
+              <h2 className="text-2xl font-bold">
+                {activeStep === "characteristics"
+                  ? t("propertyForm.section.characteristics")
+                  : activeStep === "operational"
+                    ? t("propertyForm.section.operational")
+                    : t("propertyForm.section.features")}
+              </h2>
 
-              {/* Comodidades */}
+              {(activeStep === "features" || activeStep === "characteristics") && show("amenities") && (
               <div>
                 <h3 className="text-lg font-semibold mb-4">{t("propertyForm.section.amenities")}</h3>
                 <FormField
@@ -1017,7 +1141,8 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                 />
               </div>
 
-              {/* Adicionales */}
+              )}
+              {(activeStep === "features" || activeStep === "characteristics") && show("additionalFeatures") && (
               <div>
                 <h3 className="text-lg font-semibold mb-4">{t("propertyForm.section.extras")}</h3>
                 <FormField
@@ -1065,7 +1190,8 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                 />
               </div>
 
-              {/* Características especiales */}
+              )}
+              {(activeStep === "features" || activeStep === "characteristics") && show("specialFeatures") && (
               <div>
                 <h3 className="text-lg font-semibold mb-4">{t("propertyForm.section.special_features")}</h3>
                 <FormField
@@ -1110,10 +1236,47 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                   )}
                 />
               </div>
+              )}
 
-              {/* Disponibilidad y Visibilidad */}
+              {(activeStep === "features" || activeStep === "characteristics") && (show("officeFeatures") || show("landCharacteristics")) && (
+                <div>
+                  <h3 className="text-lg font-semibold mb-4">
+                    {show("landCharacteristics") ? t("propertyForm.label.land_characteristics") : t("propertyForm.section.characteristics")}
+                  </h3>
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                    {(show("landCharacteristics") ? FEATURE_GROUPS.landCharacteristics : FEATURE_GROUPS.officeFeatures).map((feature) => (
+                      <FormField
+                        key={feature}
+                        control={form.control}
+                        name="features"
+                        render={({ field }) => (
+                          <FormItem className="flex flex-row items-start space-x-3 space-y-0">
+                            <FormControl>
+                              <Checkbox
+                                checked={field.value?.includes(feature)}
+                                onCheckedChange={(checked) => {
+                                  const updatedFeatures = checked
+                                    ? [...(field.value || []), feature]
+                                    : (field.value || []).filter((val: string) => val !== feature);
+                                  field.onChange(updatedFeatures);
+                                }}
+                                data-testid={`checkbox-${feature}`}
+                              />
+                            </FormControl>
+                            <FormLabel className="font-normal">
+                              {show("landCharacteristics") ? t(`propertyForm.land.${feature}`) : t(`manage.property_feature.${feature}`)}
+                            </FormLabel>
+                          </FormItem>
+                        )}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(activeStep === "features" || activeStep === "operational") && (show("availability") || show("isActive")) && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                {/* Disponibilidad */}
+                {show("availability") && (
                 <div>
                   <h3 className="text-lg font-semibold mb-4">{t("propertyForm.section.availability")}</h3>
                   <FormField
@@ -1185,8 +1348,9 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                     />
                   )}
                 </div>
+                )}
 
-                {/* Visibilidad */}
+                {show("isActive") && (
                 <div>
                   <h3 className="text-lg font-semibold mb-4">{t("propertyForm.section.visibility")}</h3>
                   <FormField
@@ -1219,9 +1383,11 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                     )}
                   />
                 </div>
+                )}
               </div>
+              )}
 
-              {/* Estado de conservación */}
+              {(activeStep === "features" || activeStep === "operational") && show("propertyCondition") && (
               <div>
                 <h3 className="text-lg font-semibold mb-4">{t("propertyForm.section.condition")}</h3>
                 <FormField
@@ -1252,7 +1418,8 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                 />
               </div>
 
-              {/* Situación de la vivienda */}
+              )}
+              {(activeStep === "features" || activeStep === "operational") && show("housingStatus") && (
               <div>
                 <h3 className="text-lg font-semibold mb-4">{t("propertyForm.section.housing_situation")}</h3>
                 <FormField
@@ -1282,11 +1449,29 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                   )}
                 />
               </div>
+              )}
+              {(activeStep === "features" || activeStep === "operational") && show("additionalInformation") && (
+                <FormField
+                  control={form.control}
+                  name="additionalInformation"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t("propertyForm.label.additional_information")}</FormLabel>
+                      <FormControl>
+                        <Textarea {...field} value={field.value ?? ""} data-testid="textarea-additional-information" />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+              )}
+              {(activeStep === "features" || activeStep === "operational") && show("documents") && propertyId && (
+                <PropertyDocumentsPanel propertyUuid={propertyId} />
+              )}
             </div>
           )}
 
           {/* Step 4: Images */}
-          {currentStep === 4 && (
+          {activeStep === "images" && (
             <div className="space-y-6">
               <h2 className="text-2xl font-bold">{t("propertyForm.section.images")}</h2>
               <p className="text-sm text-muted-foreground">
@@ -1326,7 +1511,7 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
           )}
 
           {/* Step 5: Description */}
-          {currentStep === 5 && (
+          {activeStep === "description" && (
             <div className="space-y-6">
               <h2 className="text-2xl font-bold">{t("propertyForm.section.description")}</h2>
 
@@ -1402,7 +1587,7 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                 type="button"
                 variant="outline"
                 onClick={handlePrevious}
-                disabled={currentStep === 1}
+                disabled={stepIndex === 0}
                 style={{ borderColor: "#0284c5e6", color: "#0284c5e6" }}
                 className="hover:bg-blue-50 disabled:opacity-50 disabled:cursor-not-allowed"
                 data-testid="button-previous"
@@ -1411,7 +1596,7 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
               </Button>
             </div>
 
-            {currentStep < 5 ? (
+            {stepIndex < presentation.steps.length - 1 ? (
               <Button
                 type="button"
                 onClick={handleNext}
@@ -1421,14 +1606,29 @@ export function PropertyFormMultiStep({ onClose, initialData, isEditing = false,
                 {savePropertyMutation.isPending ? t("propertyForm.button.saving") : t("common.next")}
               </Button>
             ) : (
-              <Button
-                type="button"
-                onClick={handleFinalSubmit}
-                disabled={savePropertyMutation.isPending}
-                data-testid="button-publish"
-              >
-                {savePropertyMutation.isPending ? t("propertyForm.button.publishing") : t("propertyForm.button.publish")}
-              </Button>
+              <div className="flex gap-2">
+                {(presentation.mode === "simplified" || presentation.canExpand) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handlePrivateSave}
+                    disabled={savePropertyMutation.isPending}
+                    data-testid="button-save-inventory"
+                  >
+                    {t("propertyForm.button.save_inventory")}
+                  </Button>
+                )}
+                {presentation.mode === "full" && (
+                  <Button
+                    type="button"
+                    onClick={handleFinalSubmit}
+                    disabled={savePropertyMutation.isPending}
+                    data-testid="button-publish"
+                  >
+                    {savePropertyMutation.isPending ? t("propertyForm.button.publishing") : t("propertyForm.button.publish")}
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         </form>

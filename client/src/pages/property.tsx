@@ -362,7 +362,7 @@ export default function PropertyPage() {
             <div>
               <div className="space-y-4">
                 <div>
-                  <h1 className="text-2xl sm:text-3xl font-bold leading-tight text-gray-900">{property.title}</h1>
+                  <h1 className="text-2xl sm:text-3xl font-bold leading-tight text-gray-900">{property.title || property.reference || property.address}</h1>
                   <div className="flex items-start gap-2 mt-4 text-gray-600">
                     <MapPin className="h-4 w-4" />
                     <span>
@@ -458,15 +458,15 @@ export default function PropertyPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
-                  {property.previousPrice && property.previousPrice > property.price && (
+                  {property.previousPrice && property.price != null && property.previousPrice > property.price && (
                     <span className="text-lg text-gray-400 line-through">
                       €{property.previousPrice.toLocaleString()}
                     </span>
                   )}
                   <p className="text-xl font-semibold text-primary">
-                    €{property.price.toLocaleString()}
+                    {property.price != null ? `€${property.price.toLocaleString()}` : ""}
                   </p>
-                  {property.previousPrice && property.previousPrice > property.price && (() => {
+                  {property.previousPrice && property.price != null && property.previousPrice > property.price && (() => {
                     const dropPercentage = Math.round(((property.previousPrice - property.price) / property.previousPrice) * 100);
                     return dropPercentage >= 10 ? (
                       <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
@@ -503,7 +503,9 @@ export default function PropertyPage() {
 
             <div>
               <h2 className="text-xl font-semibold mb-4">{t("property.description")}</h2>
-              <p className="text-gray-600 whitespace-pre-line">{property.description}</p>
+              {(property.description || property.additionalInformation) && (
+              <p className="text-gray-600 whitespace-pre-line">{property.description || property.additionalInformation}</p>
+              )}
             </div>
 
             {property.features && property.features.length > 0 && (
@@ -517,7 +519,7 @@ export default function PropertyPage() {
               </div>
             )}
 
-            {property.operationType === "Venta" && property.price > 0 && (
+            {property.operationType === "Venta" && property.price != null && property.price > 0 && (
               <MortgageCalculator propertyPrice={property.price} />
             )}
           </div>

@@ -212,6 +212,12 @@ export class ObjectStorageService {
     return `/property-documents/${docId}${ext}`;
   }
 
+  async deleteStoredDocument(fileUrl: string): Promise<void> {
+    if (!fileUrl.startsWith("/property-documents/")) return;
+    const file = await this.searchPublicObject(fileUrl.slice(1));
+    if (file) await file.delete({ ignoreNotFound: true });
+  }
+
   // Gets the object entity file from the object path.
   async getObjectEntityFile(objectPath: string): Promise<File> {
     if (!objectPath.startsWith("/objects/")) {

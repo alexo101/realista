@@ -6,6 +6,16 @@ import { db } from "./db";
 import { debugLog } from "./debugLog";
 import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
 import { runPropertyModeration } from "./security/property-moderation-service";
+import { saveBuildingWithUnits } from "./security/building-inventory";
+import { isListingReady } from "@shared/property-form-rules";
+import {
+  PropertyAccessError,
+  formContextForProperty,
+  moderationFieldsForIntent,
+  prepareInventoryWrite,
+  rejectOwnershipOverride,
+  resolveCreationContext,
+} from "./security/property-inventory";
 import { installModuleGuards } from "./security/module-guards";
 import { hasUnapprovedAgencyClaim, hiddenProfileIds, isProfilePublic } from "./services/profileClaimApproval";
 import { 
@@ -19,6 +29,7 @@ import {
   insertPropertyVisitRequestSchema,
   type Inquiry,
   properties as propertyTable,
+  propertyDocuments,
   adminAuditLogs,
   agents as agentTable,
   clients as clientTable,
@@ -430,7 +441,27 @@ function propertyForSubmission(input: Record<string, any>, current?: any) {
 }
 
 async function submitPropertyForScreening(property: any) {
-  return property.isDraft ? property : runPropertyModeration(property);
+  if (property.isDraft || property.moderationStatus !== "scanning") return property;
+  return runPropertyModeration(property);
+}
+
+function sendInventoryError(res: Response, error: unknown, fallback: string) {
+  if (error instanceof PropertyAccessError) {
+    return res.status(error.status).json({ message: error.message });
+  }
+  console.error(fallback, error);
+  return res.status(400).json({ message: "Invalid property data" });
+}
+
+async function managerPropertyExtras(property: { uuid: string; agencyId?: number | null }) {
+  const [units, formContext] = await Promise.all([
+    db.select().from(propertyTable).where(eq(propertyTable.parentPropertyUuid, property.uuid)),
+    formContextForProperty(property),
+  ]);
+  return {
+    units,
+    formContext: { ...formContext, structuredBuilding: units.length > 0 },
+  };
 }
 
 async function retryFailedScreening(uuid: string, revision: string, actor?: { id: number; email: string }, allowStaleScanning = false) {
@@ -1769,6 +1800,63 @@ export async function registerRoutes(app: Express, options?: {
     }
   });
 
+  app.get("/api/property-form-context", requireAuth, requireAgentUser, async (req, res) => {
+    try {
+      const context = await resolveCreationContext(req.user);
+      res.set("Cache-Control", "private, no-store");
+      res.json(context);
+    } catch (error) {
+      return sendInventoryError(res, error, "Error resolving property form context:");
+    }
+  });
+
+  app.post("/api/properties/buildings", requireAuth, requireAgentUser, requireCsrfForStateChange, async (req, res) => {
+    try {
+      const context = await resolveCreationContext(req.user);
+      rejectOwnershipOverride(req.body?.building ?? {}, {
+        agentId: req.user!.id,
+        agencyId: context.agencyId,
+        clientId: null,
+        parentPropertyUuid: null,
+      });
+      const result = await saveBuildingWithUnits({
+        building: req.body?.building ?? {},
+        units: Array.isArray(req.body?.units) ? req.body.units : [],
+        agentId: req.user!.id,
+        agencyId: context.agencyId,
+        actorIsSuperAdmin: req.user!.agentType === "super_admin",
+      });
+      res.status(201).json(result);
+    } catch (error) {
+      return sendInventoryError(res, error, "Error creating building:");
+    }
+  });
+
+  app.patch("/api/properties/:uuid/building", requireAuth, requireAgentUser, requireCsrfForStateChange, async (req, res) => {
+    try {
+      const access = await userCanManageProperty(req.user, req.params.uuid);
+      if (!access.property) return res.status(404).json({ message: "Edificio no encontrado" });
+      if (!access.allowed) return res.status(403).json({ message: "No tienes permisos para modificar este edificio" });
+      rejectOwnershipOverride(req.body?.building ?? {}, {
+        agentId: access.property.agentId,
+        agencyId: access.property.agencyId,
+        clientId: access.property.clientId,
+        parentPropertyUuid: access.property.parentPropertyUuid,
+      });
+      const result = await saveBuildingWithUnits({
+        buildingUuid: access.property.uuid,
+        building: req.body?.building ?? {},
+        units: Array.isArray(req.body?.units) ? req.body.units : [],
+        agentId: req.user!.id,
+        agencyId: req.user!.agentType === "super_admin" ? access.property.agencyId : (await resolveCreationContext(req.user)).agencyId,
+        actorIsSuperAdmin: req.user!.agentType === "super_admin",
+      });
+      res.json(result);
+    } catch (error) {
+      return sendInventoryError(res, error, "Error updating building:");
+    }
+  });
+
   // Properties
   app.delete(
     "/api/properties/:id",
@@ -1815,10 +1903,25 @@ export async function registerRoutes(app: Express, options?: {
       if (typeof isActive !== "boolean") {
         return res.status(400).json({ message: "Invalid visibility" });
       }
-      const updatedProperty = await storage.updateProperty(id, propertyForSubmission({ isActive }, access.property) as any);
-      const result = await submitPropertyForScreening(updatedProperty);
-      res.status(200).json(result);
+      if (isActive) {
+        prepareInventoryWrite({ isDraft: false, isActive: true }, access.property as any);
+        const updatedProperty = await storage.updateProperty(id, propertyForSubmission({ isActive, isDraft: false }, access.property) as any);
+        const result = await submitPropertyForScreening(updatedProperty);
+        return res.status(200).json(result);
+      }
+      if (isListingReady(access.property)) {
+        const updatedProperty = await storage.updateProperty(id, propertyForSubmission({ isActive, isDraft: false }, access.property) as any);
+        const result = await submitPropertyForScreening(updatedProperty);
+        return res.status(200).json(result);
+      }
+      const updatedProperty = await storage.updateProperty(id, {
+        ...moderationFieldsForIntent("private", false),
+      } as any);
+      res.status(200).json(updatedProperty);
     } catch (error) {
+      if (error instanceof PropertyAccessError) {
+        return res.status(error.status).json({ message: error.message });
+      }
       console.error('Error toggling property status:', error);
       res.status(500).json({ message: "Error al cambiar el estado de la propiedad" });
     }
@@ -1831,14 +1934,20 @@ export async function registerRoutes(app: Express, options?: {
     requireCsrfForStateChange,
     async (req, res) => {
     try {
-      const property = insertPropertySchema.parse(req.body);
+      const context = await resolveCreationContext(req.user);
+      rejectOwnershipOverride(req.body ?? {}, {
+        agentId: req.user!.id,
+        agencyId: context.agencyId,
+        clientId: null,
+        parentPropertyUuid: null,
+      });
+      const prepared = prepareInventoryWrite(req.body ?? {});
+      const property = insertPropertySchema.parse(prepared.normalized);
 
-      // Never trust client-supplied ownership — bind to the authenticated agent
       property.agentId = req.user!.id;
-      property.agencyId = req.user!.agencyId ?? null;
+      property.agencyId = context.agencyId;
+      property.clientId = null;
 
-      // Derive catalog city/district from neighborhood so client matching stays consistent.
-      // Google locality is address-only and must not drive matching.
       if (property.neighborhood) {
         const resolved = resolvePropertyLocation({
           neighborhood: property.neighborhood,
@@ -1849,12 +1958,15 @@ export async function registerRoutes(app: Express, options?: {
         property.city = resolved.city;
         property.district = resolved.district;
       }
-      
-      const result = await submitPropertyForScreening(await storage.createProperty(propertyForSubmission(property) as any));
+
+      const saved = await storage.createProperty({
+        ...property,
+        ...moderationFieldsForIntent(prepared.intent, prepared.intent === "publish"),
+      } as any);
+      const result = prepared.intent === "publish" ? await submitPropertyForScreening(saved) : saved;
       res.status(201).json(result);
     } catch (error) {
-      console.error('Error creating property:', error);
-      res.status(400).json({ message: "Invalid property data" });
+      return sendInventoryError(res, error, "Error creating property:");
     }
   });
 
@@ -1873,12 +1985,19 @@ export async function registerRoutes(app: Express, options?: {
         return res.status(403).json({ message: "No tienes permisos para modificar esta propiedad" });
       }
 
-      const property = insertPropertySchema.parse(req.body);
+      rejectOwnershipOverride(req.body ?? {}, {
+        agentId: access.property.agentId,
+        agencyId: access.property.agencyId,
+        clientId: access.property.clientId,
+        parentPropertyUuid: access.property.parentPropertyUuid,
+      });
+      const prepared = prepareInventoryWrite(req.body ?? {}, access.property as any);
+      const property = insertPropertySchema.parse(prepared.normalized);
 
-      // Prevent reassignment of ownership via PATCH body
       property.agentId = access.property.agentId;
       property.agencyId = access.property.agencyId;
       property.clientId = access.property.clientId;
+      property.parentPropertyUuid = access.property.parentPropertyUuid;
 
       if (property.neighborhood) {
         const resolved = resolvePropertyLocation({
@@ -1891,11 +2010,14 @@ export async function registerRoutes(app: Express, options?: {
         property.district = resolved.district;
       }
 
-      const result = await submitPropertyForScreening(await storage.updateProperty(req.params.id, propertyForSubmission(property, access.property) as any));
+      const saved = await storage.updateProperty(req.params.id, {
+        ...property,
+        ...moderationFieldsForIntent(prepared.intent, prepared.intent === "publish"),
+      } as any);
+      const result = prepared.intent === "publish" ? await submitPropertyForScreening(saved) : saved;
       res.json(result);
     } catch (error) {
-      console.error('Error updating property:', error);
-      res.status(400).json({ message: "Invalid property data" });
+      return sendInventoryError(res, error, "Error updating property:");
     }
   });
 
@@ -1929,13 +2051,22 @@ export async function registerRoutes(app: Express, options?: {
           });
         }
 
-        const payload = clientListingPayload(req.body);
-        const result = await submitPropertyForScreening(await storage.createProperty(propertyForSubmission({
+        rejectOwnershipOverride(req.body ?? {}, {
+          agentId: null,
+          agencyId: null,
+          clientId: req.user!.id,
+          parentPropertyUuid: null,
+        });
+        const prepared = prepareInventoryWrite(req.body ?? {});
+        const payload = clientListingPayload(prepared.normalized);
+        const saved = await storage.createProperty({
           ...payload,
           agentId: null,
           agencyId: null,
           clientId: req.user!.id,
-        }) as any));
+          ...moderationFieldsForIntent(prepared.intent, prepared.intent === "publish"),
+        } as any);
+        const result = prepared.intent === "publish" ? await submitPropertyForScreening(saved) : saved;
         res.status(201).json(result);
       } catch (error) {
         if (isUniqueViolation(error)) {
@@ -1962,13 +2093,23 @@ export async function registerRoutes(app: Express, options?: {
           return res.status(404).json({ message: "Propiedad no encontrada" });
         }
 
-        const payload = clientListingPayload(req.body);
-        const result = await submitPropertyForScreening(await storage.updateProperty(existing.uuid, propertyForSubmission({
+        rejectOwnershipOverride(req.body ?? {}, {
+          agentId: null,
+          agencyId: null,
+          clientId: req.user!.id,
+          parentPropertyUuid: existing.parentPropertyUuid,
+        });
+        const prepared = prepareInventoryWrite(req.body ?? {}, existing as any);
+        const payload = clientListingPayload(prepared.normalized);
+        const saved = await storage.updateProperty(existing.uuid, {
           ...payload,
           agentId: null,
           agencyId: null,
           clientId: req.user!.id,
-        }, existing) as any));
+          parentPropertyUuid: existing.parentPropertyUuid,
+          ...moderationFieldsForIntent(prepared.intent, prepared.intent === "publish"),
+        } as any);
+        const result = prepared.intent === "publish" ? await submitPropertyForScreening(saved) : saved;
         res.json(result);
       } catch (error) {
         console.error("Error updating client property:", error);
@@ -2101,19 +2242,20 @@ export async function registerRoutes(app: Express, options?: {
         return res.status(404).json({ message: "Property not found" });
       }
 
+      const sessionUser = (req as any).session?.user as Express.Request["user"];
+      const agentAccess = Boolean(sessionUser && !sessionUser.isClient && (await userCanManageProperty(sessionUser, property.uuid)).allowed);
+      const managerExtras = agentAccess ? await managerPropertyExtras(property) : {};
       if (property.moderationRevision && (property.moderationStatus !== "approved" || !property.isActive)) {
-        const sessionUser = (req as any).session?.user as Express.Request["user"];
         const clientOwner = sessionUser?.isClient && property.clientId === sessionUser.id;
-        const agentAccess = !sessionUser?.isClient && (await userCanManageProperty(sessionUser, property.uuid)).allowed;
         if (!clientOwner && !agentAccess) return res.status(404).json({ message: "Property not found" });
         res.set("Cache-Control", "private, no-store");
-        return res.json(property);
+        return res.json({ ...property, ...managerExtras });
       }
 
       // Increment view count and return the already-loaded property with the new count
       // (avoids a second full-row SELECT on this hot path)
       const viewCount = await storage.incrementPropertyViewCount(property.uuid);
-      res.json({ ...property, viewCount });
+      res.json({ ...property, viewCount, ...managerExtras });
     } catch (error) {
       console.error('Error fetching property:', error);
       res.status(500).json({ message: "Failed to fetch property" });
@@ -5884,6 +6026,25 @@ Gracias!
     }
   });
 
+  app.post("/api/property-documents/abandon", requireAuth, requireAgentUser, requireCsrfForStateChange, async (req, res) => {
+    try {
+      const fileUrl = typeof req.body?.fileUrl === "string" ? req.body.fileUrl : "";
+      const session = (req as any).session;
+      const pending = Array.isArray(session?.pendingDocumentUploads) ? session.pendingDocumentUploads as string[] : [];
+      if (!fileUrl.startsWith("/property-documents/") || !pending.includes(fileUrl)) {
+        return res.status(403).json({ message: "No puedes eliminar este archivo" });
+      }
+      const [existing] = await db.select({ id: propertyDocuments.id }).from(propertyDocuments).where(eq(propertyDocuments.fileUrl, fileUrl)).limit(1);
+      if (existing) return res.status(409).json({ message: "El documento ya está vinculado" });
+      await new ObjectStorageService().deleteStoredDocument(fileUrl);
+      session.pendingDocumentUploads = pending.filter((pendingUrl) => pendingUrl !== fileUrl);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error abandoning document upload:", error);
+      res.status(500).json({ error: "Failed to delete document" });
+    }
+  });
+
   // =============================================================================
   // SUPER ADMIN ROUTES
   // =============================================================================
@@ -7050,6 +7211,10 @@ Gracias!
         fileSize: fileSize || null,
         uploadDate: uploadDate || new Date().toISOString().split('T')[0],
       });
+      const session = (req as any).session;
+      if (Array.isArray(session?.pendingDocumentUploads)) {
+        session.pendingDocumentUploads = session.pendingDocumentUploads.filter((pending: string) => pending !== fileUrl);
+      }
 
       res.status(201).json(document);
     } catch (error) {
@@ -7063,6 +7228,11 @@ Gracias!
       const { id } = req.params;
       const deleted = await storage.deletePropertyDocument(parseInt(id));
       if (!deleted) return res.status(404).json({ error: "Documento no encontrado" });
+      if (deleted.fileUrl) {
+        await new ObjectStorageService().deleteStoredDocument(deleted.fileUrl).catch((cleanupError) => {
+          console.error("Error deleting stored document:", cleanupError);
+        });
+      }
       res.json({ success: true });
     } catch (error) {
       console.error("Error deleting document:", error);

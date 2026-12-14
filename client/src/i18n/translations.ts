@@ -4,6 +4,7 @@ import { clientProfileTranslations } from "./client-profile-translations";
 import { superAdminTranslations } from "./super-admin-translations";
 import { authTranslations } from "./auth-translations";
 import { tourTranslations } from "./tour-translations";
+import { propertyFormModeTranslations } from "./property-form-mode-translations";
 
 export type TranslationMap = Record<string, string>;
 
@@ -635,6 +636,7 @@ export const translations: Record<"es" | "en" | "fr" | "it", TranslationMap> = {
     ...superAdminTranslations.es,
     ...authTranslations.es,
     ...tourTranslations.es,
+    ...propertyFormModeTranslations.es,
   },
   en: {
     // Navbar
@@ -1265,6 +1267,7 @@ export const translations: Record<"es" | "en" | "fr" | "it", TranslationMap> = {
     ...superAdminTranslations.en,
     ...authTranslations.en,
     ...tourTranslations.en,
+    ...propertyFormModeTranslations.en,
   },
   fr: {
     // Navbar
@@ -1895,6 +1898,7 @@ export const translations: Record<"es" | "en" | "fr" | "it", TranslationMap> = {
     ...superAdminTranslations.fr,
     ...authTranslations.fr,
     ...tourTranslations.fr,
+    ...propertyFormModeTranslations.fr,
   },
   it: {
     // Navbar
@@ -2525,5 +2529,6 @@ export const translations: Record<"es" | "en" | "fr" | "it", TranslationMap> = {
     ...superAdminTranslations.it,
     ...authTranslations.it,
     ...tourTranslations.it,
+    ...propertyFormModeTranslations.it,
   },
 };

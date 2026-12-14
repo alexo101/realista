@@ -47,7 +47,7 @@ export function generatePropertySlug(
   title: string,
   neighborhood: string,
   reference?: string,
-  id?: number
+  id?: number | string
 ): string {
   const parts = [title, neighborhood];
   if (reference) {

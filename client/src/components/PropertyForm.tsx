@@ -48,6 +48,10 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { useUser } from "@/contexts/user-context";
 import { ImageUploader } from "./ImageUploader";
+import { BuildingPropertyForm } from "./BuildingPropertyForm";
+import { PropertyDocumentsPanel } from "./PropertyDocumentsPanel";
+import { fieldVisible, isListingReady, resolveFormPresentation } from "@shared/property-form-rules";
+import type { AgencyBusinessType } from "@shared/schema";
 import { DraggableImageGallery } from "./DraggableImageGallery";
 import { AddressValidator } from "./AddressValidator";
 import { ALL_CITIES } from "@/utils/neighborhoods";
@@ -142,7 +146,7 @@ function getPropertyOptionLabel(value: string, t: (key: string) => string): stri
 const escaleraOptions = ["A", "B", "C"] as const;
 
 // Planta options
-const plantaOptions = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"] as const;
+const plantaOptions = ["Sótano 2", "Sótano", "Bajo", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"] as const;
 
 // Puerta options
 const puertaOptions = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J"] as const;
@@ -172,10 +176,11 @@ const formSchema = z.object({
     required_error: "Selecciona el tipo de vivienda",
   }).optional(),
   floor: z.enum(floorOptions).optional(),
-  operationType: z.enum(["Venta", "Alquiler"], {
-    required_error: "Selecciona el tipo de operación",
-  }),
-  price: z.coerce.number().min(1, "El precio es obligatorio"),
+  operationType: z.enum(["Venta", "Alquiler"]).optional().nullable(),
+  price: z.preprocess(
+    (value) => (value === "" || value == null ? null : Number(value)),
+    z.number().nullable().optional(),
+  ),
   bedrooms: z.coerce.number()
     .int("Debe ser un número entero")
     .min(1, "Al menos 1")
@@ -200,29 +205,24 @@ const formSchema = z.object({
   isActive: z.boolean().default(true),
   imageUrls: z.array(z.string()).default([]),
   mainImageIndex: z.number().default(-1),
-  title: z.string().min(1, "El título es obligatorio"),
-  description: z.string().min(1, "La descripción es obligatoria"),
-}).refine(
-  (data) => {
-    // If type is "Vivienda", housingType is required
-    if (data.type === "Vivienda" && !data.housingType) {
-      return false;
-    }
-    return true;
-  },
-  {
-    message: "El tipo de vivienda es obligatorio cuando el tipo de inmueble es Vivienda",
-    path: ["housingType"],
-  }
-);
+  title: z.string().optional().nullable(),
+  description: z.string().optional().nullable(),
+  numberOfFloors: z.preprocess(
+    (value) => (value === "" || value == null ? null : Number(value)),
+    z.number().nullable().optional(),
+  ),
+  additionalInformation: z.string().optional().nullable(),
+});
 
 interface PropertyFormProps {
   onSubmit: (data: z.infer<typeof formSchema>) => Promise<void>;
   onClose: () => void;
   onBackToProperty?: () => void;
-  initialData?: z.infer<typeof formSchema> & { id?: number; isActive?: boolean };
+  initialData?: z.infer<typeof formSchema> & { id?: number; isActive?: boolean; uuid?: string; units?: any[] };
   isEditing?: boolean;
   ownerMode?: boolean;
+  formContext?: { businessType?: AgencyBusinessType | null; structuredBuilding?: boolean } | null;
+  propertyUuid?: string | null;
 }
 
 export function PropertyForm({
@@ -232,6 +232,8 @@ export function PropertyForm({
   initialData,
   isEditing = false,
   ownerMode = false,
+  formContext = null,
+  propertyUuid = null,
 }: PropertyFormProps) {
   const { toast } = useToast();
   const { t, language } = useLanguage();
@@ -246,6 +248,7 @@ export function PropertyForm({
     initialData?.neighborhood
   );
   const [isAddressValid, setIsAddressValid] = useState<boolean>(!!initialData?.address);
+  const [showAllDetails, setShowAllDetails] = useState(false);
   const didInitializeState = useRef(false);
 
   // Initialize state only once per property, don't overwrite after mutations
@@ -411,6 +414,8 @@ export function PropertyForm({
       mainImageIndex: initialData?.mainImageIndex ?? -1,
       title: initialData?.title || "",
       description: initialData?.description || "",
+      numberOfFloors: (initialData as any)?.numberOfFloors ?? "",
+      additionalInformation: (initialData as any)?.additionalInformation || "",
     },
   });
 
@@ -456,6 +461,22 @@ export function PropertyForm({
       if (!valid) {
         throw new Error("VALIDATION");
       }
+      if (!data.type || !data.address || !data.neighborhood) {
+        throw new Error("VALIDATION");
+      }
+      if (data.isActive && !isListingReady({
+        type: data.type,
+        housingType: data.housingType,
+        address: data.address,
+        neighborhood: data.neighborhood,
+        operationType: data.operationType,
+        price: data.price,
+        title: data.title,
+        description: data.description,
+        imageUrls: data.imageUrls,
+      })) {
+        throw new Error("VALIDATION");
+      }
       await onSubmit(data);
     },
     [form, onSubmit],
@@ -472,6 +493,25 @@ export function PropertyForm({
     </FormLabel>
   );
 
+  const presentation = resolveFormPresentation({
+    businessType: ownerMode ? null : formContext?.businessType ?? null,
+    propertyType: form.watch("type"),
+    showAllDetails,
+  });
+  const show = (field: Parameters<typeof fieldVisible>[1]) => fieldVisible(presentation, field);
+
+  if (formContext?.structuredBuilding && !ownerMode) {
+    return (
+      <BuildingPropertyForm
+        initialBuilding={initialData as any}
+        initialUnits={initialData?.units || []}
+        propertyUuid={propertyUuid || initialData?.uuid}
+        businessType={formContext.businessType}
+        onClose={onClose}
+      />
+    );
+  }
+
   return (
     <Card>
       <CardContent className="pt-6">
@@ -484,6 +524,15 @@ export function PropertyForm({
             }
             className="space-y-8"
           >
+            {presentation.canExpand && (
+              <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
+                <div>
+                  <FormLabel>{t("propertyForm.mode.show_all")}</FormLabel>
+                  <p className="text-sm text-muted-foreground">{t("propertyForm.mode.show_all_help")}</p>
+                </div>
+                <Switch checked={showAllDetails} onCheckedChange={setShowAllDetails} data-testid="switch-show-all-property-details" />
+              </div>
+            )}
             {isEditing && onBackToProperty && (
               <div className="flex justify-start">
                 <Button
@@ -517,13 +566,13 @@ export function PropertyForm({
                   )}
                 />
 
-                <FormField
+                {show("operationType") && <FormField
                   control={form.control}
                   name="operationType"
                   render={({ field }) => (
                     <FormItem>
                       {labelWithSaved("operationType", t("common.operation_type"))}
-                      <Select onValueChange={field.onChange} value={field.value}>
+                      <Select onValueChange={field.onChange} value={field.value ?? undefined}>
                         <FormControl>
                           <SelectTrigger data-testid="select-operation-type">
                             <SelectValue placeholder={t("propertyForm.placeholder.select")} />
@@ -537,9 +586,9 @@ export function PropertyForm({
                       <FormMessage />
                     </FormItem>
                   )}
-                />
+                />}
 
-                <FormField
+                {show("price") && <FormField
                   control={form.control}
                   name="price"
                   render={({ field }) => (
@@ -548,6 +597,7 @@ export function PropertyForm({
                       <FormControl>
                         <Input
                           {...field}
+                          value={field.value ?? ""}
                           type="number"
                           placeholder={t("propertyForm.placeholder.price")}
                           data-testid="input-price"
@@ -556,7 +606,7 @@ export function PropertyForm({
                       <FormMessage />
                     </FormItem>
                   )}
-                />
+                />}
               </div>
 
               {/* Row 2: Tipo de inmueble, Tipo de vivienda, Planta */}
@@ -586,7 +636,7 @@ export function PropertyForm({
                   )}
                 />
 
-                {form.watch("type") === "Vivienda" && (
+                {show("housingType") && (
                   <FormField
                     control={form.control}
                     name="housingType"
@@ -662,7 +712,7 @@ export function PropertyForm({
                   )}
                 />
 
-                <FormField
+                {show("bedrooms") && <FormField
                   control={form.control}
                   name="bedrooms"
                   render={({ field }) => (
@@ -688,9 +738,9 @@ export function PropertyForm({
                       <FormMessage />
                     </FormItem>
                   )}
-                />
+                />}
 
-                <FormField
+                {show("bathrooms") && <FormField
                   control={form.control}
                   name="bathrooms"
                   render={({ field }) => (
@@ -716,7 +766,7 @@ export function PropertyForm({
                       <FormMessage />
                     </FormItem>
                   )}
-                />
+                />}
               </div>
 
             </div>
@@ -1310,7 +1360,7 @@ export function PropertyForm({
               </div>
             </div>
 
-            {/* SECTION 4: IMÁGENES */}
+            {show("images") && (
             <div className="space-y-6">
               <h2 className="text-2xl font-bold border-b pb-2">{t("propertyForm.section.images")}</h2>
               <p className="text-sm text-muted-foreground">
@@ -1347,8 +1397,9 @@ export function PropertyForm({
                 </div>
               )}
             </div>
+            )}
 
-            {/* SECTION 5: DESCRIPCIÓN */}
+            {show("description") && (
             <div className="space-y-6">
               <h2 className="text-2xl font-bold border-b pb-2">{t("propertyForm.section.description")}</h2>
 
@@ -1361,6 +1412,7 @@ export function PropertyForm({
                     <FormControl>
                       <Input
                         {...field}
+                        value={field.value ?? ""}
                         placeholder={t("propertyForm.placeholder.title")}
                         data-testid="input-title"
                       />
@@ -1392,6 +1444,7 @@ export function PropertyForm({
                     <FormControl>
                       <Textarea
                         {...field}
+                        value={field.value ?? ""}
                         placeholder={t("propertyForm.placeholder.description")}
                         rows={8}
                         data-testid="textarea-description"
@@ -1402,6 +1455,7 @@ export function PropertyForm({
                 )}
               />
             </div>
+            )}
 
             {/* Footer actions */}
             <div className="flex justify-between items-center pt-6 border-t">

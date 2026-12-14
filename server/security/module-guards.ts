@@ -44,7 +44,7 @@ export function installModuleGuards(app: Express): void {
     const propertyClients = path.match(/^\/api\/properties\/([^/]+)\/client-statuses$/i);
     const incidentUpdates = path.match(/^\/api\/incidents\/([^/]+)\/updates$/i);
     const fileDocument = routePath.startsWith("/property-documents/");
-    const documentUpload = routePath === "/api/property-documents/upload-direct";
+    const documentUpload = routePath === "/api/property-documents/upload-direct" || routePath === "/api/property-documents/abandon";
     const clientRoot = routePath === "/api/clients" || routePath === "/api/clients/send-properties";
     const reviewManage = routePath === "/api/reviews/manage" || routePath === "/api/review-requests";
     const workday = routePath.startsWith("/api/work-sessions");
@@ -231,6 +231,10 @@ export function installModuleGuards(app: Express): void {
           if (!incident || !(await canProperty(incident.propertyUuid))) return deny();
         }
         if (documentUpload && user.isClient) return deny();
+        if (routePath === "/api/property-documents/abandon") {
+          const pending = (req as any).session?.pendingDocumentUploads;
+          if (!Array.isArray(pending) || !pending.includes(req.body?.fileUrl)) return deny();
+        }
         if (fileDocument) {
           const documentUrl = `/property-documents/${path.slice("/property-documents/".length)}`;
           const [doc] = await db.select().from(propertyDocuments).where(eq(propertyDocuments.fileUrl, documentUrl));

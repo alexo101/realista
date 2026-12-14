@@ -29,6 +29,9 @@ async function loadImage(path: string): Promise<ScreeningImage> {
 export async function runPropertyModeration(snapshot: Property): Promise<Property> {
   if (!snapshot.moderationRevision) throw new Error("Missing moderation revision");
   try {
+    if (!snapshot.title || !snapshot.description) {
+      throw new Error("Listing content required");
+    }
     const images: ScreeningImage[] = [];
     for (const url of snapshot.imageUrls || []) images.push(await loadImage(url));
     const client = new OpenAI({

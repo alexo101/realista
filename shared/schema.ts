@@ -177,7 +177,10 @@ export const properties = pgTable("properties", {
   planta: text("planta"), // Planta: 1-20
   puerta: text("puerta"), // Puerta: 1-12, A-J
   type: text("type").notNull(),
-  operationType: text("operation_type").notNull(), // "Venta" or "Alquiler"
+  operationType: text("operation_type"), // "Venta" or "Alquiler"; null for private inventory
+  parentPropertyUuid: uuid("parent_property_uuid"),
+  numberOfFloors: integer("number_of_floors"),
+  additionalInformation: text("additional_information"),
   // Nuevos campos
   housingType: text("housing_type"), // Tipo de vivienda (piso, chalet, etc)
   housingStatus: text("housing_status"), // Situación legal (disponible, ocupada, etc)
@@ -188,8 +191,8 @@ export const properties = pgTable("properties", {
   availabilityDate: timestamp("availability_date"), // Fecha de disponibilidad
   previousPrice: integer("previous_price"), // Precio anterior (para calcular bajadas)
   // Campos existentes
-  description: text("description").notNull(),
-  price: integer("price").notNull(),
+  description: text("description"),
+  price: integer("price"),
   city: text("city"),
   district: text("district"),
   neighborhood: text("neighborhood").notNull(),
@@ -198,7 +201,7 @@ export const properties = pgTable("properties", {
   superficie: integer("superficie"), // Area in square meters
   imageUrls: text("image_urls").array(), // Cloud storage URLs for images
   mainImageIndex: integer("main_image_index").default(0),
-  title: text("title").notNull(), // Title is required
+  title: text("title"), // Null until a public listing title is supplied
   viewCount: integer("view_count").default(0).notNull(), // Contador de visualizaciones
   agentId: integer("agent_id"), // Agente que publicó la propiedad. Nulo si la publica un cliente.
   clientId: integer("client_id").references(() => clients.id, { onDelete: "cascade" }), // Cliente propietario. Nulo si la publica un agente.
@@ -237,6 +240,7 @@ export const properties = pgTable("properties", {
   // Index for sorting by view count (most viewed properties)
   viewCountIdx: index("properties_view_count_idx").on(table.viewCount),
   clientIdIdx: index("properties_client_id_idx").on(table.clientId),
+  parentPropertyUuidIdx: index("properties_parent_property_uuid_idx").on(table.parentPropertyUuid),
   // One published listing per client. Agent listings leave client_id null.
   oneClientProperty: uniqueIndex("properties_client_id_unique")
     .on(table.clientId)
@@ -438,6 +442,13 @@ export const insertPropertySchema = createInsertSchema(properties).omit({
   housingStatus: z.string().optional().nullable(),
   housingType: z.string().optional().nullable(),
   floor: z.string().optional().nullable(),
+  title: z.string().optional().nullable(),
+  description: z.string().optional().nullable(),
+  operationType: z.string().optional().nullable(),
+  price: z.number().optional().nullable(),
+  parentPropertyUuid: z.string().uuid().optional().nullable(),
+  numberOfFloors: z.number().int().optional().nullable(),
+  additionalInformation: z.string().optional().nullable(),
 });
 const dateCoerce = z.union([z.date(), z.string().transform((s) => new Date(s))]).optional().nullable();
 export const insertClientSchema = createInsertSchema(clients).omit({

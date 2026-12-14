@@ -176,6 +176,13 @@
       "when": 1797249969000,
       "tag": "0024_agency_business_type",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797336369000,
+      "tag": "0025_property_operational_inventory",
+      "breakpoints": true
     }
   ]
 }

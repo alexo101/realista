@@ -16,12 +16,12 @@ export type RecommendationLabel = "excellent" | "good" | "possible" | "low";
 /** Minimal property shape required for scoring. */
 export type ScorableProperty = {
   uuid: string;
-  operationType: string;
+  operationType: string | null;
   type: string;
   housingType?: string | null;
   city?: string | null;
   neighborhood: string;
-  price: number;
+  price: number | null;
   bedrooms?: number | null;
   bathrooms?: number | null;
   superficie?: number | null;
@@ -187,9 +187,13 @@ function collectEligibility(
   }
 
   if (hasBudget(prefs)) {
+    if (property.price == null) {
+      reasons.push("price");
+    } else {
     const outside = budgetOutsideFraction(property.price, prefs.minPrice, prefs.maxPrice);
     if (outside > 0.1) {
       reasons.push("price");
+    }
     }
   }
 
@@ -254,7 +258,7 @@ function scoreBudget(
   property: ScorableProperty,
   weight: number,
 ): ScoreBreakdownItem {
-  const outside = budgetOutsideFraction(property.price, prefs.minPrice, prefs.maxPrice);
+  const outside = property.price == null ? 1 : budgetOutsideFraction(property.price, prefs.minPrice, prefs.maxPrice);
   const fraction = budgetScoreFraction(outside);
   const earned = Math.round(weight * fraction * 100);
   const details: string[] = [];
