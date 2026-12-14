@@ -33,7 +33,10 @@ test("super admin access, history and screening safeguards", {
       accounts.push(account);
       ids.push(account.id);
     }
-    const [agency] = await db.insert(agencies).values({ agencyName: `Test ${tag}` }).returning();
+    const [agency] = await db.insert(agencies).values({
+      agencyName: `Test ${tag}`,
+      businessType: "social_landlord",
+    }).returning();
     agencyId = agency.id;
     const [network] = await db.insert(networks).values({ name: `Test ${tag}` }).returning();
     networkId = network.id;
@@ -64,6 +67,7 @@ test("super admin access, history and screening safeguards", {
     assert.equal(users.status, 200);
     assert.equal(users.body.items[0].role, "agency_member");
     assert.equal(users.body.items[0].agencyRole, "member");
+    assert.equal(users.body.items[0].agencyBusinessType, "social_landlord");
     const roleUrl = `/api/super-admin/users/${accounts[2].id}/role`;
     assert.equal((await request(oldAdmin, roleUrl, "PATCH", { role: "super_admin", confirmChange: true })).status, 403);
     assert.equal((await request(admin, roleUrl, "PATCH", { role: "agency_admin", agencyId, confirmChange: false })).status, 409);

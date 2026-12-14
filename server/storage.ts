@@ -474,6 +474,7 @@ export interface IStorage {
       agency: string | null;
       agencyId: number | null;
       agencyRole: string | null;
+      agencyBusinessType: string | null;
       network: string | null;
       networkId: number | null;
       hasPassword: boolean;
@@ -4712,6 +4713,7 @@ export class DatabaseStorage implements IStorage {
       agency: string | null;
       agencyId: number | null;
       agencyRole: string | null;
+      agencyBusinessType: string | null;
       network: string | null;
       networkId: number | null;
       hasPassword: boolean;
@@ -4735,6 +4737,7 @@ export class DatabaseStorage implements IStorage {
           aa.agent_id,
           aa.agency_id,
           ag.agency_name,
+          ag.business_type AS agency_business_type,
           aa.role AS agency_role
         FROM agency_agents aa
         INNER JOIN agencies ag ON aa.agency_id = ag.id
@@ -4759,6 +4762,7 @@ export class DatabaseStorage implements IStorage {
           END AS role,
           aa.agency_name AS agency,
           aa.agency_id,
+          aa.agency_business_type,
           aa.agency_role,
           n.name AS network,
           a.network_id,
@@ -4783,6 +4787,7 @@ export class DatabaseStorage implements IStorage {
           'client' AS role,
           aa.agency_name AS agency,
           aa.agency_id,
+          aa.agency_business_type,
           NULL::text AS agency_role,
           NULL::text AS network,
           NULL::integer AS network_id,
@@ -4837,6 +4842,7 @@ export class DatabaseStorage implements IStorage {
       agency: string | null;
       agency_id: number | null;
       agency_role: string | null;
+      agency_business_type: string | null;
       network: string | null;
       network_id: number | null;
       has_password: boolean;
@@ -4857,6 +4863,7 @@ export class DatabaseStorage implements IStorage {
         agency: row.agency,
         agencyId: row.agency_id,
         agencyRole: row.agency_role,
+        agencyBusinessType: row.agency_business_type,
         network: row.network,
         networkId: row.network_id,
         hasPassword: row.has_password,

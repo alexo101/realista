@@ -98,6 +98,12 @@ const STATUS_TRANSLATION_KEYS: Record<string, string> = {
   inactive: "superAdmin.status.inactive",
 };
 
+const BUSINESS_TYPE_TRANSLATION_KEYS: Record<string, string> = {
+  real_estate_agency_and_management: "superAdmin.provisioning.businessTypeAgency",
+  property_developer_and_building_contractor: "superAdmin.provisioning.businessTypeDeveloper",
+  social_landlord: "superAdmin.provisioning.businessTypeLandlord",
+};
+
 const ROLE_GUIDE = [
   ["superAdmin.roles.superAdmin", "superAdmin.roleGuide.superAdmin"],
   ["superAdmin.roles.networkAdmin", "superAdmin.roleGuide.networkAdmin"],
@@ -643,9 +649,9 @@ export default function SuperAdminPage() {
                               data-testid="agency-business-type"
                             >
                               <option value="">{t("superAdmin.provisioning.businessTypePlaceholder")}</option>
-                              <option value="real_estate_agency_and_management">{t("superAdmin.provisioning.businessTypeAgency")}</option>
-                              <option value="property_developer_and_building_contractor">{t("superAdmin.provisioning.businessTypeDeveloper")}</option>
-                              <option value="social_landlord">{t("superAdmin.provisioning.businessTypeLandlord")}</option>
+                              <option value="real_estate_agency_and_management">Real Estate Agency and Management</option>
+                              <option value="property_developer_and_building_contractor">Property Developer and Building Contractor</option>
+                              <option value="social_landlord">Social Landlord</option>
                             </select>
                           </label>
                           <Input aria-label={t("superAdmin.provisioning.agencyName")} placeholder={t("superAdmin.provisioning.agencyName")} required value={provisionForm.agencyName} onChange={(e) => setProvisionForm({ ...provisionForm, agencyName: e.target.value })} />
@@ -692,6 +698,7 @@ export default function SuperAdminPage() {
                   <Input
                     placeholder={t("superAdmin.users.searchPlaceholder")}
                     value={usersQuery}
+                    data-testid="super-admin-users-search"
                     onChange={(e) => setUsersQuery(e.target.value)}
                   />
                   <Select value={usersRoleFilter} onValueChange={setUsersRoleFilter}>
@@ -788,6 +795,14 @@ export default function SuperAdminPage() {
                           </TableCell>
                           <TableCell>
                             {item.agency || "-"}
+                            {item.agency && (
+                              <p className="text-xs text-muted-foreground">
+                                {t("superAdmin.table.businessType")}:{" "}
+                                {item.agencyBusinessType
+                                  ? translateKnownValue(t, BUSINESS_TYPE_TRANSLATION_KEYS, item.agencyBusinessType)
+                                  : t("superAdmin.table.businessTypeUnclassified")}
+                              </p>
+                            )}
                             {item.agencyRole && <p className="text-xs text-muted-foreground">{t(item.agencyRole === "admin" ? "superAdmin.roles.agencyAdmin" : "superAdmin.roles.agencyMember")}</p>}
                           </TableCell>
                           <TableCell>

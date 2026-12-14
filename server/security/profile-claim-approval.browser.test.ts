@@ -14,13 +14,13 @@ test("claimant can save a private profile and an administrator can inspect it", 
   assert.notEqual(process.env.NODE_ENV, "production");
   assert.ok(process.env.REPLIT_DEV_DOMAIN);
   const { db, pool } = await import("../db");
-  const { agents, profileClaims } = await import("@shared/schema");
+  const { agents, agencies, agencyAgents, profileClaims } = await import("@shared/schema");
   const { eq, inArray } = await import("drizzle-orm");
   const { hashPassword } = await import("./password");
   const tag = randomUUID(), password = `Browser${randomUUID()}!aA1`;
   const base = `https://${process.env.REPLIT_DEV_DOMAIN}`;
   const profile = await mkdtemp(join(tmpdir(), "claim-browser-"));
-  let ids: number[] = [], claimId: number | undefined;
+  let ids: number[] = [], claimId: number | undefined, agencyId: number | undefined;
   let browser: ReturnType<typeof spawn> | undefined, socket: WebSocket | undefined;
   try {
     const hash = await hashPassword(password);
@@ -30,6 +30,14 @@ test("claimant can save a private profile and an administrator can inspect it", 
       { name: "Claim administrator", email: `claim-admin-${tag}@example.invalid`, password: hash, agentType: "super_admin" },
     ]).returning();
     ids = [owner.id, target.id, admin.id];
+    const [agency] = await db.insert(agencies).values({
+      agencyName: `Browser agency ${tag}`,
+      businessType: "social_landlord",
+    }).returning();
+    agencyId = agency.id;
+    await db.insert(agencyAgents).values({
+      agencyId: agency.id, agencyUuid: agency.uuid, agentId: target.id, agentUuid: target.uuid, role: "member",
+    });
     const [claim] = await db.insert(profileClaims).values({
       profileType: "agent", agentId: target.id, ownerUserType: "agent", ownerUserId: owner.id,
       status: "verified", approvalStatus: "pending", approvalSubmittedAt: new Date(),
@@ -106,10 +114,17 @@ test("claimant can save a private profile and an administrator can inspect it", 
     await waitFor(`document.querySelector('[role="dialog"]')?.innerText.includes('Private browser name')`);
     await click('[data-testid="claim-review-close"]');
     await waitFor(`!document.querySelector('[data-testid="claim-review-close"]')`);
+    await evaluate(`(() => { const input=document.querySelector('[data-testid="super-admin-users-search"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(target.email)}); input.dispatchEvent(new Event('input',{bubbles:true})); })()`);
+    await waitFor(`[...document.querySelectorAll('tbody tr')].some(row=>row.innerText.includes(${JSON.stringify(target.email)}) && row.innerText.includes('Social Landlord'))`);
     await click('[data-testid="open-professional-provision"]');
     await waitFor(`!!document.querySelector('[data-testid="agency-business-type"]')`);
     assert.equal(await evaluate(`document.querySelector('[data-testid="agency-business-type"]').value`), "", "business type has no default");
     assert.equal(await evaluate(`document.querySelectorAll('[data-testid="agency-business-type"] option').length`), 4, "blank plus three allowed choices");
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-testid="agency-business-type"] option')).slice(1).map(option=>option.textContent.trim())`), [
+      "Real Estate Agency and Management",
+      "Property Developer and Building Contractor",
+      "Social Landlord",
+    ]);
     await evaluate(`(() => { const select=document.querySelector('[data-testid="agency-business-type"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,'social_landlord'); select.dispatchEvent(new Event('change',{bubbles:true})); })()`);
     await waitFor(`document.querySelector('[data-testid="agency-business-type"]').value === 'social_landlord'`);
     await click('[data-testid="provision-kind"]');
@@ -128,6 +143,10 @@ test("claimant can save a private profile and an administrator can inspect it", 
       await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 3000))]);
     }
     if (claimId) await db.delete(profileClaims).where(eq(profileClaims.id, claimId));
+    if (agencyId) {
+      await db.delete(agencyAgents).where(eq(agencyAgents.agencyId, agencyId));
+      await db.delete(agencies).where(eq(agencies.id, agencyId));
+    }
     if (ids.length) {
       await pool.query(`DELETE FROM session WHERE sess->'user'->>'id' = ANY($1::text[]) AND sess->'user'->>'isClient' = 'false'`, [ids.map(String)]);
       await db.delete(agents).where(inArray(agents.id, ids));

@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 export type AccessUser = {
   id: number; name: string | null; email: string; kind: "agent" | "client"; role: string;
-  agency: string | null; agencyId: number | null; agencyRole: string | null; network: string | null; networkId: number | null;
+  agency: string | null; agencyId: number | null; agencyRole: string | null; agencyBusinessType?: string | null; network: string | null; networkId: number | null;
   status: "active" | "inactive"; hasPassword: boolean;
 };
 
