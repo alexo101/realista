@@ -59,6 +59,14 @@ export const insertNetworkSchema = createInsertSchema(networks).omit({
 export type Network = typeof networks.$inferSelect;
 export type InsertNetwork = z.infer<typeof insertNetworkSchema>;
 
+export const AGENCY_BUSINESS_TYPES = [
+  "real_estate_agency_and_management",
+  "property_developer_and_building_contractor",
+  "social_landlord",
+] as const;
+export const agencyBusinessTypeSchema = z.enum(AGENCY_BUSINESS_TYPES);
+export type AgencyBusinessType = z.infer<typeof agencyBusinessTypeSchema>;
+
 // Agency table
 export const agencies = pgTable("agencies", {
   id: serial("id").primaryKey(),
@@ -77,6 +85,7 @@ export const agencies = pgTable("agencies", {
   agencySupportedLanguages: text("agency_supported_languages").array(),
   agencyWebsite: text("agency_website"),
   agencySocialMedia: jsonb("agency_social_media"),
+  businessType: text("business_type"),
   // Network affiliation (nullable - agencies can be independent or part of a network)
   networkId: integer("network_id").references(() => networks.id, { onDelete: "set null" }),
   // Super Admin section visibility overrides; missing keys mean ON
@@ -88,6 +97,10 @@ export const agencies = pgTable("agencies", {
   deletedAt: timestamp("deleted_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => ({
+  businessTypeCheck: check(
+    "agencies_business_type_check",
+    sql`${table.businessType} IS NULL OR ${table.businessType} IN (${sql.join(AGENCY_BUSINESS_TYPES.map(value => sql`${value}`), sql`, `)})`,
+  ),
   networkIdIdx: index("agencies_network_id_idx").on(table.networkId),
   // GIN index for array-overlap (&&) neighborhood search
   agencyInfluenceNeighborhoodsGinIdx: index("agencies_influence_neighborhoods_gin_idx").using(
@@ -409,7 +422,7 @@ export const insertAgentSchema = createInsertSchema(agents).omit({
 export const insertAgencySchema = createInsertSchema(agencies).omit({
   id: true,
   sectionVisibility: true,
-});
+}).extend({ businessType: agencyBusinessTypeSchema.nullable().optional() });
 export const insertPropertySchema = createInsertSchema(properties).omit({
   uuid: true,
   createdAt: true,

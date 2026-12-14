@@ -173,6 +173,13 @@ export type SectionVisibilityOverview = {
 };
 import { hashPassword, isPasswordHashed } from "./security/password";
 
+type AgencyAdminView = Pick<Agency,
+  "id" | "uuid" | "slug" | "agencyName" | "businessType" | "agencyAddress" |
+  "latitude" | "longitude" | "agencyDescription" | "agencyLogo" | "agencyPhone" |
+  "agencyActiveSince" | "city" | "agencyInfluenceNeighborhoods" |
+  "agencySupportedLanguages" | "agencyWebsite" | "agencySocialMedia" | "deletedAt" | "createdAt"
+>;
+
 export interface IStorage {
   // Users/Agents
   getUser(id: number): Promise<User | undefined>;
@@ -184,6 +191,7 @@ export interface IStorage {
     name: string;
     surname: string;
     agencyName?: string;
+    businessType?: import("../shared/schema").AgencyBusinessType;
     city?: string;
     networkName?: string;
   }): Promise<{ agent: User; agency?: Agency; network?: Network }>;
@@ -200,7 +208,7 @@ export interface IStorage {
   getAgentByUuid(uuid: string): Promise<User | undefined>;
   getAgentBySlug(slug: string): Promise<User | undefined>;
   getAgencyById(id: number): Promise<Agency | undefined>;
-  getAgency(agencyId: number): Promise<(Agency & { adminAgentId: number }) | null>;
+  getAgency(agencyId: number): Promise<(AgencyAdminView & { adminAgentId: number }) | null>;
   getAgencyByUuid(uuid: string): Promise<Agency | undefined>;
   getAgencyBySlug(slug: string): Promise<Agency | undefined>;
   createAgentReview(review: InsertReview): Promise<Review>;
@@ -212,7 +220,7 @@ export interface IStorage {
   pinReview(reviewId: number, pinned: boolean): Promise<Review>; // Destacar/quitar destaque de una reseña
 
   // Multi-agency management
-  getAgenciesByAdmin(adminAgentId: number): Promise<Agency[]>; // Obtener todas las agencias de un administrador
+  getAgenciesByAdmin(adminAgentId: number): Promise<AgencyAdminView[]>; // Obtener todas las agencias de un administrador
   createAgency(agency: Partial<InsertAgency>): Promise<Agency>; // Crear una nueva agencia
   updateAgency(id: number, agency: Partial<InsertAgency>): Promise<Agency>; // Actualizar una agencia existente
 
@@ -613,6 +621,7 @@ export class DatabaseStorage implements IStorage {
     name: string;
     surname: string;
     agencyName?: string;
+    businessType?: import("../shared/schema").AgencyBusinessType;
     city?: string;
     networkName?: string;
   }): Promise<{ agent: User; agency?: Agency; network?: Network }> {
@@ -621,9 +630,11 @@ export class DatabaseStorage implements IStorage {
     return db.transaction(async (tx) => {
       if (input.kind === "agency") {
         if (!input.agencyName || !input.city) throw new Error("Invalid agency provisioning data");
+        if (!input.businessType) throw new Error("Agency business type is required");
 
         const [agency] = await tx.insert(agencies).values({
           agencyName: input.agencyName.trim(),
+          businessType: input.businessType,
           slug: generateAgencySlug(input.agencyName.trim()),
           city: input.city,
           agencyInfluenceNeighborhoods: [ALL_ZONES],
@@ -1591,7 +1602,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Multi-agency management methods
-  async getAgenciesByAdmin(adminAgentId: number): Promise<Agency[]> {
+  async getAgenciesByAdmin(adminAgentId: number): Promise<AgencyAdminView[]> {
     try {
       console.log(`Fetching agencies for admin with ID: ${adminAgentId}`);
 
@@ -1601,7 +1612,10 @@ export class DatabaseStorage implements IStorage {
           uuid: agencies.uuid,
           slug: agencies.slug,
           agencyName: agencies.agencyName,
+          businessType: agencies.businessType,
           agencyAddress: agencies.agencyAddress,
+          latitude: agencies.latitude,
+          longitude: agencies.longitude,
           agencyDescription: agencies.agencyDescription,
           agencyLogo: agencies.agencyLogo,
           agencyPhone: agencies.agencyPhone,
@@ -1635,7 +1649,7 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
-  async getAgency(agencyId: number): Promise<(Agency & { adminAgentId: number }) | null> {
+  async getAgency(agencyId: number): Promise<(AgencyAdminView & { adminAgentId: number }) | null> {
     try {
       const [result] = await db
         .select({
@@ -1643,7 +1657,10 @@ export class DatabaseStorage implements IStorage {
           uuid: agencies.uuid,
           slug: agencies.slug,
           agencyName: agencies.agencyName,
+          businessType: agencies.businessType,
           agencyAddress: agencies.agencyAddress,
+          latitude: agencies.latitude,
+          longitude: agencies.longitude,
           agencyDescription: agencies.agencyDescription,
           agencyLogo: agencies.agencyLogo,
           agencyPhone: agencies.agencyPhone,
@@ -1655,7 +1672,7 @@ export class DatabaseStorage implements IStorage {
           agencySocialMedia: agencies.agencySocialMedia,
           deletedAt: agencies.deletedAt,
           createdAt: agencies.createdAt,
-          adminAgentId: agencyAgents.agentId,
+          adminAgentId: sql<number>`${agencyAgents.agentId}`,
         })
         .from(agencies)
         .innerJoin(

@@ -24,6 +24,7 @@ import {
   clients as clientTable,
   agencies as agencyTable,
   networks as networkTable,
+  AGENCY_BUSINESS_TYPES,
 } from "@shared/schema";
 import { pendingFraudReports } from "@shared/fraud-report-review";
 import { z } from "zod";
@@ -712,7 +713,10 @@ async function compressImageToTarget(
   }
 }
 
-export async function registerRoutes(app: Express, options?: { sendClaimDecisionEmail?: typeof import("./emailService").sendProfileClaimDecision }): Promise<Server> {
+export async function registerRoutes(app: Express, options?: {
+  sendClaimDecisionEmail?: typeof import("./emailService").sendProfileClaimDecision;
+  sendProvisionWelcomeEmail?: typeof sendProvisionWelcomeEmail;
+}): Promise<Server> {
   registerClaimRoutes(app, { ensureCsrfToken, requireCsrfForStateChange, sendDecisionEmail: options?.sendClaimDecisionEmail });
 
   // Archived agencies and their listings remain in the database but are not
@@ -6147,6 +6151,7 @@ Gracias!
     name: z.string().trim().min(2),
     surname: z.string().trim().min(2),
     agencyName: z.string().trim().min(2).optional(),
+    businessType: z.enum(AGENCY_BUSINESS_TYPES).optional(),
     city: z.string().trim().min(2).optional(),
     networkName: z.string().trim().min(2).optional(),
     language: z.enum(["es", "en", "fr"]).default("es"),
@@ -6166,6 +6171,12 @@ Gracias!
       if (input.kind === "agency" && (!input.agencyName || !input.city)) {
         return res.status(400).json({ message: "agencyName y city son obligatorios para una agencia" });
       }
+      if (input.kind === "agency" && !input.businessType) {
+        return res.status(400).json({ message: "businessType es obligatorio para una agencia" });
+      }
+      if (input.kind !== "agency" && input.businessType !== undefined) {
+        return res.status(400).json({ message: "businessType solo se permite para agencias" });
+      }
       if (input.kind === "network" && !input.networkName) {
         return res.status(400).json({ message: "networkName es obligatorio para una red" });
       }
@@ -6181,7 +6192,7 @@ Gracias!
           expiresAt: setup.expiresAt,
         });
         const profile = input.kind;
-        const emailSent = await sendProvisionWelcomeEmail(
+        const emailSent = await (options?.sendProvisionWelcomeEmail ?? sendProvisionWelcomeEmail)(
           result.agent.email,
           `${result.agent.name || ""} ${result.agent.surname || ""}`.trim(),
           setup.token,
@@ -6209,6 +6220,9 @@ Gracias!
           welcomeEmailSent: emailSent,
         });
       } catch (error: any) {
+        if (error?.code === "BUSINESS_TYPE_REQUIRED" || error?.code === "BUSINESS_TYPE_NOT_ALLOWED") {
+          return res.status(400).json({ message: error.message });
+        }
         if (error?.code === "EMAIL_EXISTS") {
           return res.status(409).json({ code: "EMAIL_EXISTS", message: error.message });
         }

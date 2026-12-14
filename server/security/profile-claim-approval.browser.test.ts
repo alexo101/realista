@@ -68,6 +68,18 @@ test("claimant can save a private profile and an administrator can inspect it", 
       }
       throw new Error(`Timed out waiting for ${expression}`);
     };
+    const click = async (selector: string) => {
+      const point = await evaluate(`(() => { const element=document.querySelector(${JSON.stringify(selector)}); if(!element)return null; element.scrollIntoView({block:'center'}); const r=element.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
+      assert.ok(point, `missing ${selector}`);
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 });
+    };
+    const clickText = async (text: string) => {
+      const point = await evaluate(`(() => { const element=[...document.querySelectorAll('[role="option"]')].find(e=>e.textContent?.trim()===${JSON.stringify(text)}); if(!element)return null; const r=element.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
+      assert.ok(point, `missing option ${text}`);
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 });
+    };
     const login = async (email: string) => evaluate(`(async () => { const r=await fetch('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(${JSON.stringify({ email, password })})}); const d=await r.json(); if(d.csrfToken)localStorage.setItem('csrfToken',d.csrfToken); return r.status })()`);
     await send("Runtime.enable");
     await waitFor(`location.origin === ${JSON.stringify(base)}`);
@@ -92,6 +104,22 @@ test("claimant can save a private profile and an administrator can inspect it", 
     await waitFor(`!!document.querySelector('[data-testid="claim-review-open-${claim.id}"]')`);
     await evaluate(`document.querySelector('[data-testid="claim-review-open-${claim.id}"]').click()`);
     await waitFor(`document.querySelector('[role="dialog"]')?.innerText.includes('Private browser name')`);
+    await click('[data-testid="claim-review-close"]');
+    await waitFor(`!document.querySelector('[data-testid="claim-review-close"]')`);
+    await click('[data-testid="open-professional-provision"]');
+    await waitFor(`!!document.querySelector('[data-testid="agency-business-type"]')`);
+    assert.equal(await evaluate(`document.querySelector('[data-testid="agency-business-type"]').value`), "", "business type has no default");
+    assert.equal(await evaluate(`document.querySelectorAll('[data-testid="agency-business-type"] option').length`), 4, "blank plus three allowed choices");
+    await evaluate(`(() => { const select=document.querySelector('[data-testid="agency-business-type"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,'social_landlord'); select.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+    await waitFor(`document.querySelector('[data-testid="agency-business-type"]').value === 'social_landlord'`);
+    await click('[data-testid="provision-kind"]');
+    await waitFor(`!![...document.querySelectorAll('[role="option"]')].find(e=>e.textContent?.trim()==='Independent agent')`);
+    await clickText("Independent agent");
+    await waitFor(`!document.querySelector('[data-testid="agency-business-type"]')`);
+    await click('[data-testid="provision-kind"]');
+    await waitFor(`!![...document.querySelectorAll('[role="option"]')].find(e=>e.textContent?.trim()==='Agency')`);
+    await clickText("Agency");
+    await waitFor(`document.querySelector('[data-testid="agency-business-type"]')?.value === ''`);
   } finally {
     socket?.close();
     if (browser && browser.exitCode === null) {

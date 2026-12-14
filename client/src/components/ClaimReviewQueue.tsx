@@ -94,7 +94,7 @@ export function ClaimReviewQueue() {
       <label className="text-sm font-medium">{c.reason}<Textarea value={reason} onChange={e => setReason(e.target.value)} placeholder={c.reasonHint} maxLength={2000} /></label>
       <div className="flex flex-wrap gap-2"><Button disabled={review.isPending || !detail.data} onClick={() => review.mutate("approved")}>{c.approve}</Button>
         <Button variant="destructive" disabled={review.isPending || !reason.trim()} onClick={() => review.mutate("rejected")}>{c.reject}</Button>
-        <Button variant="outline" onClick={() => setSelected(null)}>{c.cancel}</Button></div>
+        <Button data-testid="claim-review-close" variant="outline" onClick={() => setSelected(null)}>{c.cancel}</Button></div>
     </DialogContent></Dialog>
   </Card>;
 }

@@ -95,7 +95,7 @@ async function resolveProfile(type: ProfileType, uuid: string) {
     return { id: agent.id, label, email: agent.email as string | null, agencyName: (await getAgencySummaryForAgent(agent.id))?.agencyName ?? null };
   }
   const agency = await getAgencyByUuid(uuid);
-  if (!agency) return undefined;
+  if (!agency || !agency.businessType) return undefined;
   const admin = await getAgencyAdminAgent(agency.id);
   return { id: agency.id, label: agency.agencyName, email: admin?.email ?? null, agencyName: null as string | null };
 }
@@ -145,6 +145,11 @@ export function registerClaimRoutes(app: Express, deps: ClaimRouteDeps) {
 
       try {
         const { type, profileUuid } = parsed.data;
+        if (type === "agency") {
+          const agency = await getAgencyByUuid(profileUuid);
+          if (!agency) return fail(res, 404, "profile_not_found");
+          if (!agency.businessType) return fail(res, 409, "business_type_required");
+        }
         const profile = await resolveProfile(type, profileUuid);
         if (!profile) return fail(res, 404, "profile_not_found");
 

@@ -173,6 +173,7 @@ export default function SuperAdminPage() {
     networkName: "",
     city: "Barcelona",
     language: "es",
+    businessType: "",
   });
   const [lastProvisioned, setLastProvisioned] = useState<{ agentId: number; language: string; emailSent: boolean } | null>(null);
 
@@ -327,9 +328,15 @@ export default function SuperAdminPage() {
 
   const provisionMutation = useMutation({
     mutationFn: async (data: typeof provisionForm & { kind: typeof provisionKind }) =>
-      apiRequest("POST", "/api/super-admin/provision", data),
+      apiRequest("POST", "/api/super-admin/provision", {
+        kind: data.kind, email: data.email, name: data.name, surname: data.surname, language: data.language,
+        ...(data.kind === "agency" ? {
+          agencyName: data.agencyName, city: data.city, businessType: data.businessType,
+        } : data.kind === "network" ? { networkName: data.networkName } : {}),
+      }),
     onSuccess: (result, submitted) => {
       setLastProvisioned({ agentId: result.agentId, language: submitted.language, emailSent: result.welcomeEmailSent === true });
+      setProvisionForm(previous => ({ ...previous, businessType: "" }));
       setProvisionOpen(false);
       queryClient.invalidateQueries({ queryKey: [usersApiUrl] });
       queryClient.invalidateQueries({ queryKey: [agenciesApiUrl] });
@@ -589,9 +596,12 @@ export default function SuperAdminPage() {
                 <CardTitle>{t("superAdmin.users.title")}</CardTitle>
                 <div className="flex flex-wrap gap-2">
                 <ActionHistory />
-                <Dialog open={provisionOpen} onOpenChange={setProvisionOpen}>
+                <Dialog open={provisionOpen} onOpenChange={(open) => {
+                  setProvisionOpen(open);
+                  if (open) setProvisionForm(previous => ({ ...previous, businessType: "" }));
+                }}>
                   <DialogTrigger asChild>
-                    <Button><Plus className="mr-2 h-4 w-4" />{t("superAdmin.provisioning.title")}</Button>
+                    <Button data-testid="open-professional-provision"><Plus className="mr-2 h-4 w-4" />{t("superAdmin.provisioning.title")}</Button>
                   </DialogTrigger>
                   <DialogContent className="max-h-[90vh] overflow-y-auto">
                     <DialogHeader>
@@ -600,10 +610,17 @@ export default function SuperAdminPage() {
                     </DialogHeader>
                     <form className="grid grid-cols-1 gap-4 sm:grid-cols-2" onSubmit={(event) => {
                       event.preventDefault();
+                      if (provisionKind === "agency" && !provisionForm.businessType) {
+                        toast({ title: t("superAdmin.provisioning.businessTypeRequired"), variant: "destructive" });
+                        return;
+                      }
                       provisionMutation.mutate({ kind: provisionKind, ...provisionForm });
                     }}>
-                      <Select value={provisionKind} onValueChange={(value) => setProvisionKind(value as typeof provisionKind)}>
-                        <SelectTrigger aria-label={t("superAdmin.provisioning.kind")}><SelectValue /></SelectTrigger>
+                      <Select value={provisionKind} onValueChange={(value) => {
+                        setProvisionKind(value as typeof provisionKind);
+                        setProvisionForm(previous => ({ ...previous, businessType: "" }));
+                      }}>
+                        <SelectTrigger aria-label={t("superAdmin.provisioning.kind")} data-testid="provision-kind"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="agency">{t("superAdmin.provisioning.agency")}</SelectItem>
                           <SelectItem value="agent">{t("superAdmin.provisioning.agent")}</SelectItem>
@@ -615,6 +632,22 @@ export default function SuperAdminPage() {
                       <Input aria-label={t("superAdmin.provisioning.surname")} placeholder={t("superAdmin.provisioning.surname")} required value={provisionForm.surname} onChange={(e) => setProvisionForm({ ...provisionForm, surname: e.target.value })} />
                       {provisionKind === "agency" && (
                         <>
+                          <label className="flex flex-col gap-1 text-sm font-medium sm:col-span-2">
+                            {t("superAdmin.provisioning.businessType")}
+                            <select
+                              required
+                              value={provisionForm.businessType}
+                              onChange={(event) => setProvisionForm(previous => ({ ...previous, businessType: event.target.value }))}
+                              className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-normal"
+                              aria-label={t("superAdmin.provisioning.businessType")}
+                              data-testid="agency-business-type"
+                            >
+                              <option value="">{t("superAdmin.provisioning.businessTypePlaceholder")}</option>
+                              <option value="real_estate_agency_and_management">{t("superAdmin.provisioning.businessTypeAgency")}</option>
+                              <option value="property_developer_and_building_contractor">{t("superAdmin.provisioning.businessTypeDeveloper")}</option>
+                              <option value="social_landlord">{t("superAdmin.provisioning.businessTypeLandlord")}</option>
+                            </select>
+                          </label>
                           <Input aria-label={t("superAdmin.provisioning.agencyName")} placeholder={t("superAdmin.provisioning.agencyName")} required value={provisionForm.agencyName} onChange={(e) => setProvisionForm({ ...provisionForm, agencyName: e.target.value })} />
                           <Input aria-label={t("superAdmin.provisioning.city")} placeholder={t("superAdmin.provisioning.city")} required value={provisionForm.city} onChange={(e) => setProvisionForm({ ...provisionForm, city: e.target.value })} />
                         </>

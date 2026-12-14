@@ -1,4 +1,4 @@
-import { and, eq, gt, ilike, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, gt, ilike, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { db } from "../db";
 import { publicAgentCondition, publicAgencyCondition } from "./profileClaimApproval";
 import {
@@ -143,7 +143,10 @@ export async function searchClaimableAgencies(q: string, limit = 20) {
     })
     .from(agencies)
     .leftJoin(networks, and(eq(networks.id, agencies.networkId), isNull(networks.deletedAt)))
-    .where(and(isNull(agencies.deletedAt), publicAgencyCondition(), ilike(agencies.agencyName, pattern)))
+    .where(and(
+      isNull(agencies.deletedAt), isNotNull(agencies.businessType),
+      publicAgencyCondition(), ilike(agencies.agencyName, pattern),
+    ))
     .orderBy(agencies.agencyName)
     .limit(limit);
 
@@ -303,6 +306,12 @@ export async function getValidClaimToken(tokenHash: string): Promise<ProfileClai
     )
     .limit(1);
   if (!token) return undefined;
+  if (token.profileType === "agency") {
+    const [agency] = await db.select({ id: agencies.id }).from(agencies).where(and(
+      eq(agencies.id, token.profileId), isNull(agencies.deletedAt), isNotNull(agencies.businessType),
+    )).limit(1);
+    if (!agency) return undefined;
+  }
   // A token is only valid while its profile is still unclaimed.
   const claim = await getActiveClaim(token.profileType as ProfileType, token.profileId);
   return claim ? undefined : token;
@@ -341,7 +350,7 @@ export async function completeClaim(
       const type = token.profileType as ProfileType;
       if (type === "agency") {
         const [agency] = await tx.select({ id: agencies.id }).from(agencies)
-          .where(and(eq(agencies.id, token.profileId), isNull(agencies.deletedAt))).for("update");
+          .where(and(eq(agencies.id, token.profileId), isNull(agencies.deletedAt), isNotNull(agencies.businessType))).for("update");
         if (!agency) throw new ClaimConflictError("invalid_token");
       }
       const existing = await tx

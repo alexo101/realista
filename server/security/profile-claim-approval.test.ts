@@ -12,8 +12,8 @@ test("claim approval keeps setup private until an atomic Super Admin decision", 
   const session = (await import("express-session")).default;
   const { registerRoutes } = await import("../routes");
   const { db, pool } = await import("../db");
-  const { agents, agencies, agencyAgents, clients, networks, profileClaims, profileClaimTokens, adminAuditLogs } = await import("@shared/schema");
-  const { eq, inArray } = await import("drizzle-orm");
+  const { agents, agencies, agencyAgents, clients, networks, profileClaims, profileClaimTokens, adminAuditLogs, passwordResetTokens } = await import("@shared/schema");
+  const { and, eq, inArray } = await import("drizzle-orm");
   const { hashPassword } = await import("./password");
   const { createProfileClaimToken } = await import("./profile-claims");
   const { createClaimToken } = await import("../services/profileClaimStore");
@@ -21,7 +21,7 @@ test("claim approval keeps setup private until an atomic Super Admin decision", 
   const hash = await hashPassword(password);
   const agentIds: number[] = [], agencyIds: number[] = [], clientIds: number[] = [], claimIds: number[] = [];
   const tokenEmails: string[] = [];
-  let networkId: number | undefined;
+  const networkIds: number[] = [];
   let server: Awaited<ReturnType<typeof registerRoutes>> | undefined;
   try {
     const [owner, target, agencyAdmin, superAdmin, outsider, legacy, newAgent, clientTarget] = await db.insert(agents).values([
@@ -36,12 +36,13 @@ test("claim approval keeps setup private until an atomic Super Admin decision", 
     ]).returning();
     agentIds.push(owner.id, target.id, agencyAdmin.id, superAdmin.id, outsider.id, legacy.id, newAgent.id, clientTarget.id);
     const [network] = await db.insert(networks).values({ name: `Network ${tag}`, slug: `claim-network-${tag}` }).returning();
-    networkId = network.id;
-    const [agency, secondAgency] = await db.insert(agencies).values([
-      { agencyName: `Agency ${tag}`, slug: `claim-agency-${tag}`, city: "Barcelona", networkId },
-      { agencyName: `Second agency ${tag}`, slug: `claim-second-agency-${tag}`, city: "Barcelona" },
+    networkIds.push(network.id);
+    const [agency, secondAgency, legacyAgency] = await db.insert(agencies).values([
+      { agencyName: `Agency ${tag}`, slug: `claim-agency-${tag}`, city: "Barcelona", networkId: network.id, businessType: "real_estate_agency_and_management" },
+      { agencyName: `Second agency ${tag}`, slug: `claim-second-agency-${tag}`, city: "Barcelona", businessType: "social_landlord" },
+      { agencyName: `Unclassified ${tag}`, slug: `legacy-agency-${tag}`, city: "Barcelona" },
     ]).returning();
-    agencyIds.push(agency.id, secondAgency.id);
+    agencyIds.push(agency.id, secondAgency.id, legacyAgency.id);
     await db.insert(agencyAgents).values({
       agencyId: agency.id, agencyUuid: agency.uuid, agentId: agencyAdmin.id, agentUuid: agencyAdmin.uuid, role: "admin",
     });
@@ -53,11 +54,19 @@ test("claim approval keeps setup private until an atomic Super Admin decision", 
       profileType: "agent", agentId: legacy.id, ownerUserType: "agent", ownerUserId: legacy.id, status: "verified",
     }).returning();
     claimIds.push(legacyClaim.id);
+    const [legacyAgencyClaim] = await db.insert(profileClaims).values({
+      profileType: "agency", agencyId: legacyAgency.id, ownerUserType: "agent", ownerUserId: owner.id, status: "verified",
+    }).returning();
+    claimIds.push(legacyAgencyClaim.id);
 
     const app = express();
     app.use(express.json());
     app.use(session({ secret: randomUUID(), resave: false, saveUninitialized: false }));
-    server = await registerRoutes(app, { sendClaimDecisionEmail: async () => { throw new Error("simulated email outage"); } });
+    let welcomeEmailsSent = 0;
+    server = await registerRoutes(app, {
+      sendClaimDecisionEmail: async () => { throw new Error("simulated email outage"); },
+      sendProvisionWelcomeEmail: async () => { welcomeEmailsSent++; return true; },
+    });
     await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve));
     const address = server.address();
     assert.ok(address && typeof address !== "string");
@@ -84,6 +93,75 @@ test("claim approval keeps setup private until an atomic Super Admin decision", 
       return token.token;
     }
     const ownerAuth = await login(owner.email), adminAuth = await login(superAdmin.email), outsiderAuth = await login(outsider.email);
+    assert.equal((await request(`/api/agencies/${legacyAgency.id}`)).status, 200, "legacy unclassified agency with completed claim stays public");
+    const legacyMine = await (await request("/api/claims/mine", ownerAuth)).json() as {claims:{id:number}[]};
+    assert.ok(legacyMine.claims.some(claim => claim.id === legacyAgencyClaim.id), "completed legacy agency claim remains accessible");
+    assert.equal((await request(`/api/claims/mine/${legacyAgencyClaim.id}`, ownerAuth, "PATCH", {agencyName:"Edited legacy agency"})).status, 200);
+    const [legacyAfterEdit] = await db.select().from(agencies).where(eq(agencies.id, legacyAgency.id));
+    assert.equal(legacyAfterEdit.businessType, null, "profile edits do not invent a legacy classification");
+    const noTypeBody = { kind: "agency", email: `missing-type-${tag}@example.invalid`, name: "New", surname: "Owner", agencyName: "Missing type", city: "Barcelona" };
+    assert.equal((await request("/api/super-admin/provision", adminAuth, "POST", noTypeBody)).status, 400);
+    const invalidTypeBody = { ...noTypeBody, email: `invalid-type-${tag}@example.invalid`, businessType: "other" };
+    assert.equal((await request("/api/super-admin/provision", adminAuth, "POST", invalidTypeBody)).status, 400);
+    assert.equal(welcomeEmailsSent, 0, "invalid agencies do not trigger welcome email");
+    const provisioned = [];
+    for (const [index, businessType] of [
+      "real_estate_agency_and_management", "property_developer_and_building_contractor", "social_landlord",
+    ].entries()) {
+      const response = await request("/api/super-admin/provision", adminAuth, "POST", {
+        kind: "agency", email: `agency-${index}-${tag}@example.invalid`, name: "Business", surname: `Type${index}`,
+        agencyName: `Classified ${index} ${tag}`, city: "Barcelona", language: "en", businessType,
+      });
+      assert.equal(response.status, 201);
+      const result = await response.json() as { agencyId: number; agentId: number };
+      agencyIds.push(result.agencyId); agentIds.push(result.agentId);
+      const [savedAgency] = await db.select().from(agencies).where(eq(agencies.id, result.agencyId));
+      assert.equal(savedAgency.businessType, businessType);
+      provisioned.push({ ...result, businessType });
+    }
+    assert.equal(welcomeEmailsSent, 3, "welcome email only sent after valid agency creation");
+    const agentProvision = await request("/api/super-admin/provision", adminAuth, "POST", {
+      kind: "agent", email: `provision-agent-${tag}@example.invalid`, name: "Independent", surname: "Agent", language: "en",
+    });
+    assert.equal(agentProvision.status, 201, "independent agents can still be provisioned without business type");
+    const createdAgent = await agentProvision.json() as {agentId: number};
+    agentIds.push(createdAgent.agentId);
+    const networkProvision = await request("/api/super-admin/provision", adminAuth, "POST", {
+      kind: "network", email: `provision-network-${tag}@example.invalid`, name: "Network", surname: "Admin",
+      networkName: `Provisioned network ${tag}`, language: "en",
+    });
+    assert.equal(networkProvision.status, 201, "networks can still be provisioned without business type");
+    const createdNetwork = await networkProvision.json() as {networkId:number; agentId:number};
+    networkIds.push(createdNetwork.networkId); agentIds.push(createdNetwork.agentId);
+
+    const legacyToken = await issue("agency", legacyAgency.id, agencyAdmin.email);
+    assert.equal((await request(`/api/claims/token/${legacyToken}`)).status, 400, "old links to unclassified agencies are invalid");
+    assert.equal((await request("/api/claims/complete", ownerAuth, "POST", { token: legacyToken })).status, 400);
+    assert.equal((await request("/api/claims/request", undefined, "POST", { type: "agency", profileUuid: legacyAgency.uuid })).status, 409);
+    const hiddenSearch = await (await request(`/api/claims/search?type=agency&q=${encodeURIComponent(`Unclassified ${tag}`)}`)).json() as {results:{uuid:string}[]};
+    assert.ok(!hiddenSearch.results.some(result => result.uuid === legacyAgency.uuid));
+    const legacyClaimsAfterBlockedRequest = await db.select().from(profileClaims).where(eq(profileClaims.agencyId, legacyAgency.id));
+    assert.deepEqual(legacyClaimsAfterBlockedRequest.map(claim => claim.id), [legacyAgencyClaim.id], "blocked claim requests do not change completed claims");
+
+    const provisionedAgency = provisioned[0];
+    const provisionedAdmin = await db.select().from(agents).where(eq(agents.id, provisionedAgency.agentId));
+    const provisionedToken = await issue("agency", provisionedAgency.agencyId, provisionedAdmin[0].email);
+    const claimRegistration = await request("/api/claims/register", undefined, "POST", {
+      token: provisionedToken, password, confirmPassword: password,
+    });
+    assert.equal(claimRegistration.status, 200);
+    const claimRegistrationData = await claimRegistration.json() as {claimId:number; csrfToken:string};
+    claimIds.push(claimRegistrationData.claimId);
+    const claimOwnerAuth = {cookie: claimRegistration.headers.get("set-cookie")!.split(";")[0], csrf: claimRegistrationData.csrfToken};
+    const savedDuringReview = await request(`/api/claims/mine/${claimRegistrationData.claimId}`,
+      claimOwnerAuth, "PATCH", {agencyName:"Setup Classified agency"});
+    assert.equal(savedDuringReview.status, 200);
+    const typePreserved = await request(`/api/super-admin/profile-claims/${claimRegistrationData.claimId}/review`,
+      adminAuth, "POST", {decision:"approved"});
+    assert.equal(typePreserved.status, 200);
+    const [approvedTypedAgency] = await db.select().from(agencies).where(eq(agencies.id, provisionedAgency.agencyId));
+    assert.equal(approvedTypedAgency.businessType, provisionedAgency.businessType, "approval preserves the stored business type");
+    assert.equal(approvedTypedAgency.agencyName, "Setup Classified agency");
     assert.equal((await request(`/api/agents/${legacy.id}`)).status, 200, "legacy verified claim stays public");
     assert.equal((await request(`/api/agents/${target.id}`)).status, 200, "unclaimed profile initially public");
     // Populate the search cache before changing visibility.
@@ -199,13 +277,16 @@ test("claim approval keeps setup private until an atomic Super Admin decision", 
   } finally {
     if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
     if (agentIds.length) await db.delete(adminAuditLogs).where(inArray(adminAuditLogs.actorId, agentIds));
+    if (agentIds.length) await db.delete(passwordResetTokens).where(and(
+      eq(passwordResetTokens.userType, "agent"), inArray(passwordResetTokens.userId, agentIds),
+    ));
     if (claimIds.length) await db.delete(profileClaims).where(inArray(profileClaims.id, claimIds));
     if (tokenEmails.length) await db.delete(profileClaimTokens).where(inArray(profileClaimTokens.sentToEmail, tokenEmails));
     if (clientIds.length) await db.delete(clients).where(inArray(clients.id, clientIds));
     if (agentIds.length) await db.delete(agencyAgents).where(inArray(agencyAgents.agentId, agentIds));
     if (agentIds.length) await db.delete(agents).where(inArray(agents.id, agentIds));
     if (agencyIds.length) await db.delete(agencies).where(inArray(agencies.id, agencyIds));
-    if (networkId) await db.delete(networks).where(eq(networks.id, networkId));
+    if (networkIds.length) await db.delete(networks).where(inArray(networks.id, networkIds));
     await pool.end();
   }
 });
