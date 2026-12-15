@@ -1,6 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
-import { Home, Menu, X, Sparkles, Calendar, Users, MessageSquare, UserCircle, Building, Building2, Star, Briefcase } from "lucide-react";
+import { Home, Menu, X, Sparkles, Calendar, Users, MessageSquare, UserCircle, Building, Building2, Star } from "lucide-react";
 import { UserMenu } from "./UserMenu";
 import { LanguageSelector } from "./LanguageSelector";
 import { useUser } from "@/contexts/user-context";
@@ -40,46 +40,22 @@ export function Navbar() {
   );
 
   const accountActions = (
-    <>
-      <LanguageSelector />
-      {!user && (
+    !user ? (
+      <>
+        <LanguageSelector />
         <Link href="/realista-pro">
           <Button className="bg-gradient-to-r from-blue-600 to-green-600 hover:from-blue-700 hover:to-green-700 text-white font-semibold px-4 py-2 shadow-lg">
             <Sparkles className="h-4 w-4 mr-2" />
             {t('nav.realista_pro')}
           </Button>
         </Link>
-      )}
-      {user ? (
-        <>
-          {user.agentType === "super_admin" ? (
-            <Link href="/super-admin">
-              <Button variant="outline">
-                SuperAdmin
-              </Button>
-            </Link>
-          ) : user.isClient && user.clientUuid ? (
-            <Link href={`/perfil-cliente/${user.clientUuid}/perfil`}>
-              <Button variant="outline">
-                {t('nav.profile')}
-              </Button>
-            </Link>
-          ) : user.agentUuid ? (
-            <Link href={`/gestionar/${user.agentUuid}/${landingSection}`}>
-              <Button variant="outline">
-                {t('nav.manage')}
-              </Button>
-            </Link>
-          ) : null}
-        </>
-      ) : (
         <Link href="/iniciar-sesion">
           <Button variant="outline">
             {t('nav.login')}
           </Button>
         </Link>
-      )}
-    </>
+      </>
+    ) : null
   );
 
   return (
@@ -110,10 +86,10 @@ export function Navbar() {
 
             <div className="ml-auto flex h-16 shrink-0 items-center pr-4 md:ml-0 md:w-40 md:justify-end md:pr-6">
               <div className="md:hidden">
-                <LanguageSelector />
+                {!user && <LanguageSelector />}
               </div>
               {user ? (
-                <UserMenu />
+                <UserMenu landingSection={landingSection} />
               ) : (
                 <Button
                   variant="ghost"
@@ -152,13 +128,13 @@ export function Navbar() {
 
               <div className="hidden items-center space-x-4 md:flex">
                 {accountActions}
-                {user && <UserMenu />}
+                {user && <UserMenu landingSection={landingSection} />}
               </div>
 
               <div className="flex items-center space-x-2 md:hidden">
-                <LanguageSelector />
+                {!user && <LanguageSelector />}
                 {user ? (
-                  <UserMenu />
+                  <UserMenu landingSection={landingSection} />
                 ) : (
                   <Button
                     variant="ghost"
@@ -202,21 +178,6 @@ export function Navbar() {
           />
           <div className="fixed top-16 left-0 bottom-0 w-72 bg-white z-50 md:hidden overflow-y-auto border-r shadow-lg">
             <div className="p-4 space-y-1">
-              {/* Quick link to manage page if not already there */}
-              {!isManagePage && (
-                <>
-                  <button
-                    onClick={() => handleManageNavigate(landingSection)}
-                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors bg-primary text-white"
-                    data-testid="nav-gestionar-todo"
-                  >
-                    <Briefcase className="h-5 w-5" />
-                    <span>{t('nav.manage')}</span>
-                  </button>
-                  <div className="border-t my-3" />
-                </>
-              )}
-
               <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-3 py-2">
                 {t('nav.crm')}
               </div>

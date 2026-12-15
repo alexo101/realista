@@ -3,14 +3,19 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Link } from "wouter";
 import { useUser } from "@/contexts/user-context";
 import { useLanguage } from "@/contexts/language-context";
-import { LogOut, User } from "lucide-react";
+import { Briefcase, Globe2, LogOut, Shield, User } from "lucide-react";
 
-export function UserMenu() {
+interface UserMenuProps {
+  landingSection: string;
+}
+
+export function UserMenu({ landingSection }: UserMenuProps) {
   const { user, logout } = useUser();
   const { t } = useLanguage();
 
@@ -27,14 +32,45 @@ export function UserMenu() {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        {user.agentType === "super_admin" && (
+          <DropdownMenuItem asChild>
+            <Link href="/super-admin" className="cursor-pointer">
+              <Shield className="mr-2 h-4 w-4" />
+              <span>{t("nav.super_admin")}</span>
+            </Link>
+          </DropdownMenuItem>
+        )}
+        {user.agentType === "network_admin" && (
+          <DropdownMenuItem asChild>
+            <Link href="/admin-red" className="cursor-pointer">
+              <Briefcase className="mr-2 h-4 w-4" />
+              <span>{t("nav.manage_network")}</span>
+            </Link>
+          </DropdownMenuItem>
+        )}
         {user.isClient && user.clientUuid && (
-          <DropdownMenuItem asChild className="md:hidden">
+          <DropdownMenuItem asChild>
             <Link href={`/perfil-cliente/${user.clientUuid}/perfil`} className="cursor-pointer">
               <User className="h-4 w-4 mr-2" />
               <span>{t("nav.profile")}</span>
             </Link>
           </DropdownMenuItem>
         )}
+        {!user.isClient && user.agentType !== "network_admin" && user.agentType !== "super_admin" && user.agentUuid && (
+          <DropdownMenuItem asChild>
+            <Link href={`/gestionar/${user.agentUuid}/${landingSection}`} className="cursor-pointer">
+              <Briefcase className="mr-2 h-4 w-4" />
+              <span>{t("nav.dashboard")}</span>
+            </Link>
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem asChild>
+          <Link href="/preferencias" className="cursor-pointer">
+            <Globe2 className="mr-2 h-4 w-4" />
+            <span>{t("nav.preferences")}</span>
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuItem onClick={logout} className="text-red-600">
           <LogOut className="h-4 w-4 mr-2" />
           <span>{t('nav.logout')}</span>

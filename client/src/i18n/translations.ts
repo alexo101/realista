@@ -15,6 +15,14 @@ export const translations: Record<"es" | "en" | "fr" | "it", TranslationMap> = {
     "nav.login": "Iniciar sesión",
     "nav.profile": "Mi área personal",
     "nav.manage": "Gestionar todo",
+    "nav.dashboard": "Panel de gestión",
+    "nav.super_admin": "SuperAdmin",
+    "nav.preferences": "Preferencias",
+    "preferences.title": "Preferencias",
+    "preferences.description": "Configura cómo se muestra Realista en tu cuenta.",
+    "preferences.language": "Idioma",
+    "preferences.language_description": "Selecciona el idioma de la interfaz.",
+    "preferences.saved_locally": "El cambio se aplica inmediatamente y se guarda en este navegador.",
     "nav.realista_pro": "RealistaPro",
 
     // SearchBar
@@ -644,6 +652,14 @@ export const translations: Record<"es" | "en" | "fr" | "it", TranslationMap> = {
     "nav.login": "Log in",
     "nav.profile": "My personal area",
     "nav.manage": "Manage all",
+    "nav.dashboard": "Dashboard",
+    "nav.super_admin": "Super Admin",
+    "nav.preferences": "Preferences",
+    "preferences.title": "Preferences",
+    "preferences.description": "Choose how Realista appears in your account.",
+    "preferences.language": "Language",
+    "preferences.language_description": "Select the interface language.",
+    "preferences.saved_locally": "Your choice applies immediately and is saved in this browser.",
     "nav.realista_pro": "RealistaPro",
 
     // SearchBar
@@ -1275,6 +1291,14 @@ export const translations: Record<"es" | "en" | "fr" | "it", TranslationMap> = {
     "nav.login": "Se connecter",
     "nav.profile": "Mon espace personnel",
     "nav.manage": "Tout gérer",
+    "nav.dashboard": "Tableau de bord",
+    "nav.super_admin": "SuperAdmin",
+    "nav.preferences": "Préférences",
+    "preferences.title": "Préférences",
+    "preferences.description": "Choisissez l’affichage de Realista dans votre compte.",
+    "preferences.language": "Langue",
+    "preferences.language_description": "Sélectionnez la langue de l’interface.",
+    "preferences.saved_locally": "Votre choix s’applique immédiatement et est enregistré dans ce navigateur.",
     "nav.realista_pro": "RealistaPro",
 
     // SearchBar
@@ -1906,6 +1930,14 @@ export const translations: Record<"es" | "en" | "fr" | "it", TranslationMap> = {
     "nav.login": "Accedi",
     "nav.profile": "La mia area personale",
     "nav.manage": "Gestisci tutto",
+    "nav.dashboard": "Dashboard",
+    "nav.super_admin": "SuperAdmin",
+    "nav.preferences": "Preferenze",
+    "preferences.title": "Preferenze",
+    "preferences.description": "Scegli come visualizzare Realista nel tuo account.",
+    "preferences.language": "Lingua",
+    "preferences.language_description": "Seleziona la lingua dell’interfaccia.",
+    "preferences.saved_locally": "La modifica si applica subito e viene salvata in questo browser.",
     "nav.realista_pro": "RealistaPro",
 
     // SearchBar

@@ -22,6 +22,7 @@ import ResetPasswordPage from "@/pages/reset-password";
 import RegisterPage from "@/pages/register";
 import ClientRegisterPage from "@/pages/client-register";
 import ClientProfile from "@/pages/client-profile";
+import PreferencesPage from "@/pages/preferences";
 import RealistaPro from "@/pages/RealistaPro";
 import ClaimProfilePage from "@/pages/claim-profile";
 import { ClaimSetupPage } from "@/components/ClaimApproval";
@@ -59,6 +60,7 @@ function Router() {
       <Route path="/registro-cliente" component={ClientRegisterPage} />
       <Route path="/perfil-cliente/:clientUuid/:section" component={ClientProfile} />
       <Route path="/perfil-cliente" component={ClientProfile} />
+      <Route path="/preferencias" component={PreferencesPage} />
       <Route path="/gestionar/:agentUuid/clientes/:clientId" component={Manage} />
       <Route path="/buscar/comprar" component={Search} />
       <Route path="/buscar/alquilar" component={Search} />
