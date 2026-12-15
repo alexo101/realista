@@ -26,9 +26,9 @@ export function UserMenu({ landingSection }: UserMenuProps) {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" className="flex items-center gap-2">
-          <User className="h-5 w-5" />
-          <span>{displayName}</span>
+        <Button variant="ghost" className="flex min-w-0 max-w-full items-center gap-2">
+          <User className="h-5 w-5 shrink-0" />
+          <span className="truncate">{displayName}</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">

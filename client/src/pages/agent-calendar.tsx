@@ -419,14 +419,14 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
   return (
     <div className="space-y-4 md:space-y-6">
       {/* Header */}
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">{t("calendar.title")}</h1>
+      <div className="flex min-w-0 flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0">
+          <h1 className="truncate text-2xl md:text-3xl font-bold">{t("calendar.title")}</h1>
           <p className="text-muted-foreground text-sm md:text-base">
             {t("calendar.subtitle")}
           </p>
         </div>
-        <div className="hidden md:flex items-center gap-3">
+        <div className="hidden md:flex shrink-0 items-center gap-3">
           {displayModeToggle}
           <Button
             onClick={() => openNewEvent()}

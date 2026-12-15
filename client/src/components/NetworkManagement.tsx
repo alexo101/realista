@@ -132,7 +132,7 @@ export function NetworkManagement({ networkId }: Props) {
 
   if (isLoading) {
     return (
-      <div className="mx-auto max-w-6xl space-y-6">
+      <div className="w-full min-w-0 space-y-6">
         <Skeleton className="h-12 w-64" />
         <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
           {[1, 2, 3, 4].map((item) => <Skeleton key={item} className="h-24" />)}
@@ -144,7 +144,7 @@ export function NetworkManagement({ networkId }: Props) {
 
   if (!networkData) {
     return (
-      <Card className="mx-auto max-w-6xl">
+      <Card className="w-full min-w-0">
         <CardContent className="py-12 text-center">
           <Network className="mx-auto mb-4 h-12 w-12 text-muted-foreground" />
           <h2 className="mb-2 text-lg font-semibold">No se encontró la red</h2>
@@ -155,7 +155,7 @@ export function NetworkManagement({ networkId }: Props) {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="w-full min-w-0 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           {networkData.logo ? (

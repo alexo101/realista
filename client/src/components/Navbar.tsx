@@ -84,7 +84,7 @@ export function Navbar() {
               </div>
             </div>
 
-            <div className="ml-auto flex h-16 shrink-0 items-center pr-4 md:ml-0 md:w-40 md:justify-end md:pr-6">
+            <div className="ml-auto flex h-16 max-w-[50%] shrink-0 items-center justify-end pr-4 md:ml-0 md:w-40 md:max-w-none md:pr-6">
               <div className="md:hidden">
                 {!user && <LanguageSelector />}
               </div>

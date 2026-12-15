@@ -252,16 +252,16 @@ export function TeamManagement({ agencyId }: TeamManagementProps) {
   return (
     <div className="space-y-6">
       {/* Header - Stacks on mobile */}
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">{t("manage.team.title")}</h1>
+      <div className="flex min-w-0 flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0">
+          <h1 className="truncate text-2xl md:text-3xl font-bold">{t("manage.team.title")}</h1>
           <p className="text-muted-foreground text-sm md:text-base">
             {t("manage.team.subtitle")}
           </p>
         </div>
         <Button 
           onClick={() => setShowAddAgentForm(true)} 
-          className="w-full md:w-auto flex items-center justify-center gap-2"
+          className="flex w-full shrink-0 items-center justify-center gap-2 md:w-auto"
           data-testid="button-add-agent"
           data-tour="equipo-invite"
         >

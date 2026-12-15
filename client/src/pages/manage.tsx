@@ -1467,11 +1467,11 @@ export default function ManagePage() {
         <main className={`absolute inset-0 pt-20 md:pt-24 transition-all duration-300 ${
           currentSection === "mensajes"
             ? `p-2 md:p-3 ${sidebarCollapsed ? "md:left-16 md:pl-2" : "md:left-64"}`
-            : `p-4 md:p-6 md:right-40 ${sidebarCollapsed ? "md:left-16" : "md:left-64"}`
+            : `min-w-0 p-4 md:p-6 ${sidebarCollapsed ? "md:left-16" : "md:left-64"}`
         }`}>
           <ClaimStatusBanner />
           {currentSection === "calendario" && user?.id && (
-            <div data-tour="section-calendario" className="max-w-6xl mx-auto">
+            <div data-tour="section-calendario" className="w-full min-w-0">
               <AgentCalendar agentId={user.id} />
             </div>
           )}
@@ -2089,7 +2089,7 @@ export default function ManagePage() {
           )}
 
           {currentSection === "propiedades" && (
-            <div data-tour="section-propiedades" className="space-y-4">
+            <div data-tour="section-propiedades" className="w-full min-w-0 space-y-4">
               {viewingProperty && sectionVisibility.isVisible("propertyManager") ? (
                 <PropertyManagement
                   property={viewingProperty}
@@ -2108,9 +2108,9 @@ export default function ManagePage() {
               {!(isAddingProperty || editingProperty) && (
                 <>
                   {/* Desktop Header */}
-                  <div className="hidden md:flex justify-between items-center">
-                    <h2 className="text-2xl font-bold">{t("manage.properties.title")}</h2>
-                    <div className="flex items-center gap-2">
+                  <div className="hidden md:flex min-w-0 items-center justify-between gap-4">
+                    <h2 className="min-w-0 truncate text-2xl font-bold">{t("manage.properties.title")}</h2>
+                    <div className="flex shrink-0 items-center gap-2">
                       <div
                         className={`flex items-center overflow-hidden transition-all duration-300 ease-out ${
                           selectedPropertyUuid != null
@@ -2313,7 +2313,7 @@ export default function ManagePage() {
                     <>
                       {/* Table View - Desktop only when table view is selected */}
                       {propertiesView === 'table' && (
-                        <div className="hidden md:block bg-white rounded-lg shadow-sm border border-gray-100 overflow-hidden">
+                        <div className="hidden md:block min-w-0 overflow-x-auto bg-white rounded-lg shadow-sm border border-gray-100">
                           <Table>
                             <TableHeader>
                               <TableRow>
@@ -2914,13 +2914,13 @@ export default function ManagePage() {
           )}
 
           {currentSection === "clientes" && viewingClientId == null && (
-            <div data-tour="section-clientes" className="space-y-4">
+            <div data-tour="section-clientes" className="w-full min-w-0 space-y-4">
               {/* Header - responsive */}
-              <div className="flex flex-col gap-4 md:flex-row md:justify-between md:items-center">
-                <h2 className="text-2xl font-bold">{t("manage.clients.title")}</h2>
+              <div className="flex min-w-0 flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                <h2 className="min-w-0 truncate text-2xl font-bold">{t("manage.clients.title")}</h2>
                 
                 {/* Desktop buttons */}
-                <div className="hidden md:flex items-center gap-2">
+                <div className="hidden md:flex shrink-0 items-center gap-2">
                   {/* Enviar button - appears to the left of the view toggle */}
                   <div
                     className={`flex items-center overflow-hidden transition-all duration-300 ease-out ${
@@ -3267,7 +3267,7 @@ export default function ManagePage() {
                   </div>
 
                   {/* Desktop Table View */}
-                  <div className="hidden md:block bg-white border rounded-lg">
+                  <div className="hidden md:block min-w-0 overflow-x-auto bg-white border rounded-lg">
                     <Table>
                       <TableHeader>
                         <TableRow>
@@ -3916,7 +3916,7 @@ export default function ManagePage() {
           )}
 
           {currentSection === "resenas" && (
-            <div data-tour="section-resenas" className="max-w-6xl mx-auto w-full">
+            <div data-tour="section-resenas" className="w-full min-w-0">
               {user ? (
                 <ReviewManagement userId={user.id} userType={user.isAdmin ? "admin" : "agent"} />
               ) : (
@@ -3938,19 +3938,19 @@ export default function ManagePage() {
           )}
 
           {currentSection === "equipo" && user?.isAdmin && (
-            <div data-tour="section-equipo" className="max-w-6xl mx-auto">
+            <div data-tour="section-equipo" className="w-full min-w-0">
               <TeamManagement agencyId={user.agencyId ? parseInt(user.agencyId) : undefined} />
             </div>
           )}
 
           {currentSection === "control-jornada" && (
-            <div data-tour="section-control-jornada" className="max-w-6xl mx-auto">
+            <div data-tour="section-control-jornada" className="w-full min-w-0">
               <ControlJornada />
             </div>
           )}
 
           {currentSection === "control-ausencias" && (
-            <div data-tour="section-control-ausencias" className="max-w-6xl mx-auto">
+            <div data-tour="section-control-ausencias" className="w-full min-w-0">
               <ControlAusencias />
             </div>
           )}
