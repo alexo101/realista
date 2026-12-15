@@ -3835,7 +3835,7 @@ export class DatabaseStorage implements IStorage {
     return task;
   }
 
-  async listAgentTasks(agentId: number, query: TaskListQuery): Promise<{ tasks: AgentTask[]; total: number }> {
+  async listAgentTasks(agentId: number, query: TaskListQuery) {
     const conditions = [eq(agentTasks.agentId, agentId)];
     if (query.status) conditions.push(eq(agentTasks.status, query.status));
     if (query.priority === "none") conditions.push(isNull(agentTasks.priority));
@@ -3849,21 +3849,17 @@ export class DatabaseStorage implements IStorage {
     const today = nowKey.slice(0, 10);
     const currentTime = nowKey.slice(11, 16);
     const quick = query.quick ?? "all";
-    if (quick === "completed") {
-      conditions.push(eq(agentTasks.status, "completed"));
-    } else if (quick !== "all") {
-      conditions.push(ne(agentTasks.status, "completed"));
-      if (quick === "today") {
-        conditions.push(eq(agentTasks.dueDate, today));
-      } else if (quick === "upcoming") {
-        conditions.push(gt(agentTasks.dueDate, today));
-      } else {
-        conditions.push(or(
-          lt(agentTasks.dueDate, today),
-          and(eq(agentTasks.dueDate, today), lt(agentTasks.dueTime, currentTime))!,
-        )!);
-      }
-    }
+    const baseWhere = and(...conditions);
+    const open = ne(agentTasks.status, "completed");
+    const predicates = {
+      completed: eq(agentTasks.status, "completed"),
+      today: and(open, eq(agentTasks.dueDate, today)),
+      upcoming: and(open, gt(agentTasks.dueDate, today)),
+      overdue: and(open, or(lt(agentTasks.dueDate, today),
+        and(eq(agentTasks.dueDate, today), lt(agentTasks.dueTime, currentTime)))),
+    };
+    const tally = (condition: typeof baseWhere) => sql<number>`count(*) filter (where ${condition})`.mapWith(Number);
+    if (quick !== "all") conditions.push(predicates[quick]!);
 
     const deadline = [asc(agentTasks.dueDate), asc(agentTasks.dueTime)];
     const sort = query.sort ?? "workload";
@@ -3897,9 +3893,10 @@ export class DatabaseStorage implements IStorage {
     const offset = (page - 1) * limit;
     const [tasks, countResult] = await Promise.all([
       db.select().from(agentTasks).where(where).orderBy(...orderBy).limit(limit).offset(offset),
-      db.select({ total: count() }).from(agentTasks).where(where),
+      db.select({ all: count(), today: tally(predicates.today), upcoming: tally(predicates.upcoming),
+        overdue: tally(predicates.overdue), completed: tally(predicates.completed) }).from(agentTasks).where(baseWhere),
     ]);
-    return { tasks, total: Number(countResult[0]?.total ?? 0) };
+    return { tasks, total: countResult[0][quick], counts: countResult[0] };
   }
 
   async updateAgentTask(id: number, task: Partial<typeof agentTasks.$inferInsert>): Promise<AgentTask> {

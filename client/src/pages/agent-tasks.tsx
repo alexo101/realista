@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { DndProvider, useDrag, useDrop } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
-import { LayoutGrid, List, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowUpDown, SlidersHorizontal, LayoutGrid, List, Pencil, Plus, Trash2 } from "lucide-react";
 import { TASK_PRIORITIES, TASK_QUICK_FILTERS, TASK_SORTS, TASK_STATUSES, type TaskPriority, type TaskQuickFilter, type TaskSort, type TaskStatus } from "@shared/tasks";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -39,6 +39,7 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [view, setView] = useState<"list" | "board">("list");
+  const [expanded, setExpanded] = useState(false);
   const [quick, setQuick] = useState<TaskQuickFilter>("all");
   const [sort, setSort] = useState<TaskSort>("workload");
   const [status, setStatus] = useState<string>(ANY);
@@ -93,7 +94,7 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
     page,
     view,
   };
-  const { data, isLoading, isError, refetch } = useQuery<{ tasks: TaskRecord[]; total: number }>({
+  const { data, isLoading, isError, refetch } = useQuery<{ tasks: TaskRecord[]; total: number; counts: Record<TaskQuickFilter, number> }>({
     queryKey: ["/api/agents", agentId, "tasks", filters],
     queryFn: async () => {
       const params = new URLSearchParams({ quick, sort });
@@ -109,7 +110,7 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
         params.set("limit", String(limit));
         const response = await fetch(`/api/agents/${agentId}/tasks?${params.toString()}`);
         if (!response.ok) throw new Error("Failed to fetch tasks");
-        return response.json() as Promise<{ tasks: TaskRecord[]; total: number }>;
+        return response.json() as Promise<{ tasks: TaskRecord[]; total: number; counts: Record<TaskQuickFilter, number> }>;
       };
       return loadPage(page, pageSize);
     },
@@ -120,8 +121,8 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-  }, [page, totalPages]);
+    if (data && page > totalPages) setPage(totalPages);
+  }, [data, page, totalPages]);
 
   const remove = useMutation({
     mutationFn: async (task: TaskRecord) => apiRequest("DELETE", `/api/agent-tasks/${task.id}`),
@@ -179,32 +180,31 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-2" role="group" aria-label={t("tasks.quick.all")}>
-        {TASK_QUICK_FILTERS.map((filter) => (
-          <Button
-            key={filter}
-            type="button"
-            size="sm"
-            variant={quick === filter ? "default" : "outline"}
-            aria-pressed={quick === filter}
-            onClick={() => { setQuick(filter); setPage(1); }}
-            data-testid={`filter-task-${filter}`}
-          >
-            {t(`tasks.quick.${filter}`)}
-          </Button>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div>
-          <Label htmlFor="task-sort">{t("tasks.sort")}</Label>
-          <Select value={sort} onValueChange={(value) => { setSort(value as TaskSort); setPage(1); }}>
-            <SelectTrigger id="task-sort"><SelectValue /></SelectTrigger>
+      <div className="flex flex-wrap items-center justify-between gap-x-5 border-b text-sm text-muted-foreground">
+        <div className="flex max-w-full gap-5 overflow-x-auto" role="group" aria-label={t("tasks.quick.all")}>
+          {TASK_QUICK_FILTERS.map(filter => (
+            <button key={filter} type="button" aria-pressed={quick === filter}
+              className="flex items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent py-3 hover:text-foreground aria-pressed:border-foreground aria-pressed:text-foreground"
+              onClick={() => { setQuick(filter); setPage(1); }} data-testid={`filter-task-${filter}`}>
+              {t(`tasks.quick.${filter}`)}
+              <span className={`text-xs tabular-nums ${filter === "overdue" && data?.counts?.overdue ? "text-orange-700" : "text-muted-foreground"}`}>{data?.counts?.[filter] ?? "–"}</span>
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex items-center gap-4">
+          <Select value={sort} onValueChange={value => { setSort(value as TaskSort); setPage(1); }}>
+            <SelectTrigger aria-label={t("tasks.sort")} className="w-auto gap-1.5 border-0 bg-transparent px-0 shadow-none hover:text-foreground [&>svg:last-child]:hidden"><ArrowUpDown size={14}/><SelectValue /></SelectTrigger>
             <SelectContent>
-              {TASK_SORTS.map((option) => <SelectItem key={option} value={option}>{t(`tasks.sort.${option}`)}</SelectItem>)}
+              {TASK_SORTS.map(option => <SelectItem key={option} value={option}>{t(`tasks.sort.${option}`)}</SelectItem>)}
             </SelectContent>
           </Select>
+          <button type="button" aria-expanded={expanded} className="flex items-center gap-1.5 py-2 hover:text-foreground aria-expanded:text-foreground" onClick={() => setExpanded(!expanded)}>
+            <SlidersHorizontal size={14}/>{t("tasks.filters")}
+            {([status, priority, clientId, propertyUuid].some(v => v !== ANY) || dueFrom || dueTo) && <span className="h-2 w-2 rounded-full bg-primary"/>}
+          </button>
         </div>
+      </div>
+      {expanded && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <Label htmlFor="task-filter-status">{t("tasks.filters.status")}</Label>
           <Select value={status} onValueChange={(value) => { setStatus(value); setPage(1); }}>
@@ -257,7 +257,7 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
         <div className="flex items-end">
           <Button type="button" variant="outline" onClick={clearFilters}>{t("tasks.filters.clear")}</Button>
         </div>
-      </div>
+      </div>}
 
       {isLoading && <p className="text-sm text-muted-foreground">{t("tasks.loading")}</p>}
       {isError && (
