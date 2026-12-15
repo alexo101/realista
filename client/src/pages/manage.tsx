@@ -2348,7 +2348,7 @@ export default function ManagePage() {
                           <Table>
                             <TableHeader>
                               <TableRow>
-                                <TableHead className="w-[48px]"></TableHead>
+                                <TableHead className="w-[56px] pl-6"></TableHead>
                                 <TableHead className="w-[120px]">{t("common.reference")}</TableHead>
                                 <TableHead>{t("common.address")}</TableHead>
                                 <TableHead className="w-[120px]">{t("common.price")}</TableHead>
@@ -2366,7 +2366,7 @@ export default function ManagePage() {
                                   key={property.uuid}
                                   className={cn("hover:bg-gray-50", isSelected && "bg-primary/5")}
                                 >
-                                  <TableCell>
+                                  <TableCell className="pl-6">
                                     <Checkbox
                                       checked={isSelected}
                                       onCheckedChange={(checked) => {
