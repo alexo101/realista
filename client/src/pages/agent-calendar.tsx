@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { ChevronLeft, ChevronRight, MapPin, Plus, Pencil, Trash2, User, List, CalendarDays } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronDown, MapPin, Plus, Pencil, Trash2, User, List, CalendarDays } from "lucide-react";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AgentEventForm } from "@/components/AgentEventForm";
 import { EventStatusBadge } from "@/components/EventStatusBadge";
@@ -355,12 +355,17 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
   };
 
   const eventTypeFilter = (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="text-sm font-medium">{t("calendar.filter.event_type")}</span>
+    <div className="flex items-center">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" data-testid="button-filter-event-types">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-8 gap-1 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+            data-testid="button-filter-event-types"
+          >
             {selectedFilterLabel}
+            <ChevronDown className="h-3.5 w-3.5" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-64">
@@ -472,10 +477,10 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
             {viewMode !== "all" ? (
               <div className="flex items-center gap-2 md:gap-4" data-tour="calendario-nav">
                 <div className="flex items-center gap-1 md:gap-2">
-                  <Button variant="outline" size="sm" onClick={() => navigateDate("prev")}>
+                  <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => navigateDate("prev")}>
                     <ChevronLeft className="h-4 w-4" />
                   </Button>
-                  <Button variant="outline" size="sm" onClick={() => navigateDate("next")}>
+                  <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => navigateDate("next")}>
                     <ChevronRight className="h-4 w-4" />
                   </Button>
                 </div>
@@ -499,10 +504,10 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
 
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
               <Tabs value={viewMode} onValueChange={(value) => handleViewModeChange(value as "today" | "week" | "all")} data-tour="calendario-period">
-                <TabsList className="w-full md:w-auto">
-                  <TabsTrigger value="today" className="flex-1 md:flex-none text-xs md:text-sm">{t("calendar.today")}</TabsTrigger>
-                  <TabsTrigger value="week" className="flex-1 md:flex-none text-xs md:text-sm">{t("calendar.week")}</TabsTrigger>
-                  <TabsTrigger value="all" className="flex-1 md:flex-none text-xs md:text-sm">{t("calendar.all")}</TabsTrigger>
+              <TabsList className="h-8 w-full justify-start gap-0 rounded-full bg-transparent p-0 md:w-auto">
+                  <TabsTrigger value="today" className="flex-1 rounded-full px-3 py-1 text-xs font-normal text-muted-foreground shadow-none data-[state=active]:bg-muted data-[state=active]:text-foreground data-[state=active]:shadow-none md:flex-none">{t("calendar.today")}</TabsTrigger>
+                  <TabsTrigger value="week" className="flex-1 rounded-full px-3 py-1 text-xs font-normal text-muted-foreground shadow-none data-[state=active]:bg-muted data-[state=active]:text-foreground data-[state=active]:shadow-none md:flex-none">{t("calendar.week")}</TabsTrigger>
+                  <TabsTrigger value="all" className="flex-1 rounded-full px-3 py-1 text-xs font-normal text-muted-foreground shadow-none data-[state=active]:bg-muted data-[state=active]:text-foreground data-[state=active]:shadow-none md:flex-none">{t("calendar.all")}</TabsTrigger>
                 </TabsList>
               </Tabs>
               {eventTypeFilter}
@@ -748,10 +753,10 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 md:gap-4">
               <div className="flex items-center gap-1 md:gap-2">
-                <Button variant="outline" size="sm" onClick={() => navigateDate("prev")}>
+                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => navigateDate("prev")}>
                   <ChevronLeft className="h-4 w-4" />
                 </Button>
-                <Button variant="outline" size="sm" onClick={() => navigateDate("next")}>
+                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => navigateDate("next")}>
                   <ChevronRight className="h-4 w-4" />
                 </Button>
               </div>
