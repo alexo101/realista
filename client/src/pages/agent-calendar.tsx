@@ -340,12 +340,6 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
     return eventTypeFilterLabel(eventType);
   };
 
-  const selectedFilterLabel = selectedEventTypes.length === 0
-    ? t("calendar.filter.all_types")
-    : selectedEventTypes.length === 1
-      ? eventTypeFilterLabel(selectedEventTypes[0])
-      : t("calendar.filter.selected", { count: selectedEventTypes.length });
-
   const toggleEventType = (eventType: string, checked: boolean) => {
     setSelectedEventTypes((current) => {
       if (checked) return current.includes(eventType) ? current : [...current, eventType];
@@ -364,7 +358,7 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
             className="h-8 gap-1 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
             data-testid="button-filter-event-types"
           >
-            {selectedFilterLabel}
+            {t("calendar.filter.event_type")}
             <ChevronDown className="h-3.5 w-3.5" />
           </Button>
         </DropdownMenuTrigger>
