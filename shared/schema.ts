@@ -765,7 +765,7 @@ export const agentEvents = pgTable("agent_events", {
   agentId: integer("agent_id").notNull().references(() => agents.id),
   clientId: integer("client_id").references(() => clients.id),
   propertyUuid: uuid("property_uuid").references(() => properties.uuid),
-  eventType: text("event_type").notNull(), // 'Llamada', 'Visita', or 'Seguimiento'
+  eventType: text("event_type").notNull(), // 'Llamada', 'Visita', 'Seguimiento', 'Tarea', or a property communication type
   eventDate: text("event_date").notNull(), // YYYY-MM-DD format
   eventTime: text("event_time").notNull(), // HH:MM format
   comments: text("comments"),

@@ -15,7 +15,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Calendar, Phone, Home, Users, UserCheck, Pencil, Trash2, RefreshCw } from "lucide-react";
+import { Calendar, Phone, Home, Users, UserCheck, Pencil, Trash2, RefreshCw, ListTodo } from "lucide-react";
+import { TASK_EVENT_TYPE } from "@shared/calendar-events";
 import { useLanguage } from "@/contexts/language-context";
 import { useSectionVisibility } from "@/hooks/use-section-visibility";
 import { type AgentEvent, type PropertyVisitRequest, type Client, type ContactHistoryEntry } from "@shared/schema";
@@ -135,6 +136,8 @@ export function ClientHistoryTimeline({
         return <Phone className="h-4 w-4" />;
       case "Seguimiento":
         return <Users className="h-4 w-4" />;
+      case TASK_EVENT_TYPE:
+        return <ListTodo className="h-4 w-4" />;
       default:
         return <Calendar className="h-4 w-4" />;
     }

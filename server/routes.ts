@@ -38,6 +38,7 @@ import {
   AGENCY_BUSINESS_TYPES,
 } from "@shared/schema";
 import { pendingFraudReports } from "@shared/fraud-report-review";
+import { eventTypesFromQueryValue, taskScheduleError } from "@shared/calendar-events";
 import { z } from "zod";
 import { registerClaimRoutes } from "./claimRoutes";
 import {
@@ -3050,6 +3051,15 @@ export async function registerRoutes(app: Express, options?: {
   // Agent Calendar Events
   app.post("/api/agent-events", async (req, res) => {
     try {
+      const scheduleError = taskScheduleError({
+        eventType: req.body.eventType,
+        eventDate: req.body.eventDate,
+        eventTime: req.body.eventTime,
+      });
+      if (scheduleError) {
+        return res.status(400).json({ message: scheduleError });
+      }
+
       const eventData = {
         agentId: req.body.agentId,
         clientId: req.body.clientId || null,
@@ -3087,11 +3097,13 @@ export async function registerRoutes(app: Express, options?: {
       }
 
       const { startDate, endDate, clientId } = req.query;
+      const eventTypes = eventTypesFromQueryValue(req.query.eventTypes) ?? undefined;
 
       const events = await storage.getAgentEvents(
         agentId, 
         startDate as string, 
-        endDate as string
+        endDate as string,
+        eventTypes,
       );
       
       // Filter by clientId if provided
@@ -3113,8 +3125,9 @@ export async function registerRoutes(app: Express, options?: {
       const agentId = parseInt(req.params.agentId);
       const page = parseInt(req.query.page as string) || 1;
       const limit = parseInt(req.query.limit as string) || 20;
+      const eventTypes = eventTypesFromQueryValue(req.query.eventTypes) ?? undefined;
 
-      const result = await storage.getAllAgentEventsPaginated(agentId, page, limit);
+      const result = await storage.getAllAgentEventsPaginated(agentId, page, limit, eventTypes);
       
       res.status(200).json(result);
     } catch (error) {
@@ -3126,7 +3139,21 @@ export async function registerRoutes(app: Express, options?: {
   app.patch("/api/agent-events/:id", async (req, res) => {
     try {
       const id = parseInt(req.params.id);
+      const existing = await storage.getAgentEvent(id);
+      if (!existing) {
+        return res.status(404).json({ message: "Agent event not found" });
+      }
+
       const eventData = { ...req.body };
+      const scheduleError = taskScheduleError({
+        eventType: Object.prototype.hasOwnProperty.call(eventData, "eventType") ? eventData.eventType : undefined,
+        eventDate: Object.prototype.hasOwnProperty.call(eventData, "eventDate") ? eventData.eventDate : undefined,
+        eventTime: Object.prototype.hasOwnProperty.call(eventData, "eventTime") ? eventData.eventTime : undefined,
+        existing,
+      });
+      if (scheduleError) {
+        return res.status(400).json({ message: scheduleError });
+      }
 
       if (eventData.status !== undefined) {
         const statusResult = z.enum(["scheduled", "completed", "cancelled"]).safeParse(eventData.status);

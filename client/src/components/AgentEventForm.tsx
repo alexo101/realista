@@ -17,15 +17,18 @@ import { format } from "date-fns";
 import { enUS, es, fr, it } from "date-fns/locale";
 import { cn } from "@/lib/utils";
 import { computeEffectiveStatus } from "@shared/event-status";
+import { TASK_EVENT_TYPE } from "@shared/calendar-events";
 import { type AgentEvent } from "@shared/schema";
 import { useLanguage } from "@/contexts/language-context";
 
+const NO_PROPERTY = "__none__";
+
 const createEventFormSchema = (requiredDate: string, invalidTime: string, requiredProperty: string) => z.object({
-  eventType: z.enum(["Llamada", "Visita", "Seguimiento"]),
+  eventType: z.string().min(1),
   eventDate: z.string().min(1, requiredDate),
   eventTime: z.string().regex(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/, invalidTime),
-  clientId: z.number().optional(),
-  propertyUuid: z.string().optional(),
+  clientId: z.number().nullable().optional(),
+  propertyUuid: z.string().nullable().optional(),
   status: z.enum(["scheduled", "due", "completed", "cancelled"]).optional(),
   comments: z.string().optional(),
 }).refine((data) => {
@@ -75,11 +78,11 @@ export function AgentEventForm({ agentId, event, onSubmit, onCancel, isLoading, 
   const form = useForm<EventFormData>({
     resolver: zodResolver(eventFormSchema),
     defaultValues: {
-      eventType: event?.eventType as "Llamada" | "Visita" | "Seguimiento" || "Visita",
+      eventType: event?.eventType || "Visita",
       eventDate: initialDate,
       eventTime: event?.eventTime || "",
-      clientId: event?.clientId || defaultClientId || undefined,
-      propertyUuid: event?.propertyUuid || undefined,
+      clientId: event?.clientId || defaultClientId || null,
+      propertyUuid: event?.propertyUuid || null,
       status: getFormStatus(event),
       comments: event?.comments || "",
     },
@@ -119,11 +122,11 @@ export function AgentEventForm({ agentId, event, onSubmit, onCancel, isLoading, 
   useEffect(() => {
     const dateValue = event?.eventDate || defaultDate || "";
     form.reset({
-      eventType: event?.eventType as "Llamada" | "Visita" | "Seguimiento" || "Visita",
+      eventType: event?.eventType || "Visita",
       eventDate: dateValue,
       eventTime: event?.eventTime || "",
-      clientId: event?.clientId || defaultClientId || undefined,
-      propertyUuid: event?.propertyUuid || undefined,
+      clientId: event?.clientId || defaultClientId || null,
+      propertyUuid: event?.propertyUuid || null,
       status: getFormStatus(event),
       comments: event?.comments || "",
     });
@@ -161,10 +164,12 @@ export function AgentEventForm({ agentId, event, onSubmit, onCancel, isLoading, 
 
     const { status, ...rest } = data;
     // "due" is computed server-side and must never be written to the DB.
-    const payload =
-      status && status !== "due"
-        ? { ...rest, status }
-        : rest;
+    const payload = {
+      ...rest,
+      clientId: rest.clientId ?? null,
+      propertyUuid: rest.propertyUuid || null,
+      ...(status && status !== "due" ? { status } : {}),
+    };
 
     onSubmit(payload);
   };
@@ -188,8 +193,8 @@ export function AgentEventForm({ agentId, event, onSubmit, onCancel, isLoading, 
               <FormControl>
                 <RadioGroup
                   onValueChange={field.onChange}
-                  defaultValue={field.value}
-                  className="flex flex-row space-x-6"
+                  value={field.value}
+                  className="flex flex-row flex-wrap gap-x-6 gap-y-3"
                 >
                   <div className="flex items-center space-x-2">
                     <RadioGroupItem value="Visita" id="visita" />
@@ -207,6 +212,12 @@ export function AgentEventForm({ agentId, event, onSubmit, onCancel, isLoading, 
                     <RadioGroupItem value="Seguimiento" id="seguimiento" />
                     <FormLabel htmlFor="seguimiento" className="font-normal cursor-pointer">
                       {t("calendar.form.follow_up")}
+                    </FormLabel>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <RadioGroupItem value={TASK_EVENT_TYPE} id="tarea" data-testid="radio-event-type-task" />
+                    <FormLabel htmlFor="tarea" className="font-normal cursor-pointer">
+                      {t("calendar.form.task")}
                     </FormLabel>
                   </div>
                 </RadioGroup>
@@ -259,6 +270,23 @@ export function AgentEventForm({ agentId, event, onSubmit, onCancel, isLoading, 
                     <CommandList>
                       <CommandEmpty>{t("calendar.form.no_contacts")}</CommandEmpty>
                       <CommandGroup>
+                        <CommandItem
+                          value="no-contact"
+                          onSelect={() => {
+                            field.onChange(null);
+                            setContactOpen(false);
+                            setContactSearch("");
+                          }}
+                          data-testid="option-clear-event-contact"
+                        >
+                          <Check
+                            className={cn(
+                              "mr-2 h-4 w-4",
+                              !field.value ? "opacity-100" : "opacity-0"
+                            )}
+                          />
+                          {t("calendar.form.no_contact")}
+                        </CommandItem>
                         {clients
                           .filter((client: any) => {
                             const searchTerm = contactSearch.toLowerCase();
@@ -380,16 +408,17 @@ export function AgentEventForm({ agentId, event, onSubmit, onCancel, isLoading, 
                 <FormLabel>
                   {t("calendar.form.property")} {isPropertyMandatory && <span className="text-red-500">*</span>}
                 </FormLabel>
-                <Select 
-                  onValueChange={(value) => field.onChange(value || undefined)} 
-                  defaultValue={field.value}
+                <Select
+                  onValueChange={(value) => field.onChange(value === NO_PROPERTY ? null : value)}
+                  value={field.value || NO_PROPERTY}
                 >
                   <FormControl>
-                    <SelectTrigger>
+                    <SelectTrigger data-testid="select-event-property">
                       <SelectValue placeholder={isPropertyMandatory ? t("calendar.form.select_property") : t("calendar.form.no_property")} />
                     </SelectTrigger>
                   </FormControl>
                   <SelectContent>
+                    <SelectItem value={NO_PROPERTY}>{t("calendar.form.no_property")}</SelectItem>
                     {properties.map((property: any) => (
                       <SelectItem key={property.uuid} value={property.uuid}>
                         {property.reference} - {property.address}

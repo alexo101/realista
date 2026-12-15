@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ChevronLeft, ChevronRight, MapPin, Plus, Pencil, Trash2, User, List, CalendarDays } from "lucide-react";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AgentEventForm } from "@/components/AgentEventForm";
 import { EventStatusBadge } from "@/components/EventStatusBadge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -31,6 +32,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { type AgentEvent } from "@shared/schema";
+import { CALENDAR_TYPE_FILTERS, PROPERTY_COMMUNICATION_FILTER, PROPERTY_COMMUNICATION_TYPES, TASK_EVENT_TYPE } from "@shared/calendar-events";
 import { useLanguage } from "@/contexts/language-context";
 
 interface AgentCalendarProps {
@@ -49,6 +51,7 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
   const [selectedEvent, setSelectedEvent] = useState<AgentEvent | null>(null);
   const [defaultEventDate, setDefaultEventDate] = useState<string | undefined>();
   const [eventToDelete, setEventToDelete] = useState<AgentEvent | null>(null);
+  const [selectedEventTypes, setSelectedEventTypes] = useState<string[]>([]);
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { language, t } = useLanguage();
@@ -103,14 +106,18 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
       displayMode,
       useAllEvents ? "all" : startDate,
       useAllEvents ? currentPage : endDate,
+      selectedEventTypes,
     ],
     queryFn: async () => {
+      const typeQuery = selectedEventTypes.length
+        ? `&eventTypes=${encodeURIComponent(selectedEventTypes.join(","))}`
+        : "";
       if (useAllEvents) {
-        const response = await fetch(`/api/agents/${agentId}/events/all?page=${currentPage}&limit=${eventsPerPage}`);
+        const response = await fetch(`/api/agents/${agentId}/events/all?page=${currentPage}&limit=${eventsPerPage}${typeQuery}`);
         if (!response.ok) throw new Error("Failed to fetch events");
         return response.json();
       } else {
-        const response = await fetch(`/api/agents/${agentId}/events?startDate=${startDate}&endDate=${endDate}`);
+        const response = await fetch(`/api/agents/${agentId}/events?startDate=${startDate}&endDate=${endDate}${typeQuery}`);
         if (!response.ok) throw new Error("Failed to fetch events");
         const events = await response.json();
         return { events, total: events.length };
@@ -310,17 +317,81 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
         return "bg-green-100 text-green-800";
       case "Seguimiento":
         return "bg-orange-100 text-orange-800";
+      case TASK_EVENT_TYPE:
+        return "bg-purple-100 text-purple-800";
       default:
         return "bg-gray-100 text-gray-800";
     }
   };
 
-  const getEventTypeLabel = (eventType: string) => {
+  const eventTypeFilterLabel = (eventType: string) => {
     if (eventType === "Visita") return t("calendar.visit");
     if (eventType === "Llamada") return t("calendar.call");
     if (eventType === "Seguimiento") return t("calendar.follow_up");
+    if (eventType === TASK_EVENT_TYPE) return t("calendar.task");
+    if (eventType === PROPERTY_COMMUNICATION_FILTER) return t("calendar.property_communications");
     return eventType;
   };
+
+  const getEventTypeLabel = (eventType: string) => {
+    if ((PROPERTY_COMMUNICATION_TYPES as readonly string[]).includes(eventType)) {
+      return eventType;
+    }
+    return eventTypeFilterLabel(eventType);
+  };
+
+  const selectedFilterLabel = selectedEventTypes.length === 0
+    ? t("calendar.filter.all_types")
+    : selectedEventTypes.length === 1
+      ? eventTypeFilterLabel(selectedEventTypes[0])
+      : t("calendar.filter.selected", { count: selectedEventTypes.length });
+
+  const toggleEventType = (eventType: string, checked: boolean) => {
+    setSelectedEventTypes((current) => {
+      if (checked) return current.includes(eventType) ? current : [...current, eventType];
+      return current.filter((value) => value !== eventType);
+    });
+    setCurrentPage(1);
+  };
+
+  const eventTypeFilter = (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-sm font-medium">{t("calendar.filter.event_type")}</span>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" size="sm" data-testid="button-filter-event-types">
+            {selectedFilterLabel}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-64">
+          {CALENDAR_TYPE_FILTERS.map((eventType) => (
+            <DropdownMenuCheckboxItem
+              key={eventType}
+              checked={selectedEventTypes.includes(eventType)}
+              onCheckedChange={(checked) => toggleEventType(eventType, checked === true)}
+              data-testid={`filter-event-type-${eventType}`}
+            >
+              {eventTypeFilterLabel(eventType)}
+            </DropdownMenuCheckboxItem>
+          ))}
+          {selectedEventTypes.length > 0 && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => {
+                  setSelectedEventTypes([]);
+                  setCurrentPage(1);
+                }}
+                data-testid="button-clear-event-type-filter"
+              >
+                {t("calendar.filter.clear")}
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
 
   const displayModeToggle = (
     <ToggleGroup
@@ -426,13 +497,16 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
               </div>
             )}
 
-            <Tabs value={viewMode} onValueChange={(value) => handleViewModeChange(value as "today" | "week" | "all")} data-tour="calendario-period">
-              <TabsList className="w-full md:w-auto">
-            <TabsTrigger value="today" className="flex-1 md:flex-none text-xs md:text-sm">{t("calendar.today")}</TabsTrigger>
-            <TabsTrigger value="week" className="flex-1 md:flex-none text-xs md:text-sm">{t("calendar.week")}</TabsTrigger>
-            <TabsTrigger value="all" className="flex-1 md:flex-none text-xs md:text-sm">{t("calendar.all")}</TabsTrigger>
-              </TabsList>
-            </Tabs>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
+              <Tabs value={viewMode} onValueChange={(value) => handleViewModeChange(value as "today" | "week" | "all")} data-tour="calendario-period">
+                <TabsList className="w-full md:w-auto">
+                  <TabsTrigger value="today" className="flex-1 md:flex-none text-xs md:text-sm">{t("calendar.today")}</TabsTrigger>
+                  <TabsTrigger value="week" className="flex-1 md:flex-none text-xs md:text-sm">{t("calendar.week")}</TabsTrigger>
+                  <TabsTrigger value="all" className="flex-1 md:flex-none text-xs md:text-sm">{t("calendar.all")}</TabsTrigger>
+                </TabsList>
+              </Tabs>
+              {eventTypeFilter}
+            </div>
           </div>
 
           {/* Events Display */}
@@ -671,26 +745,29 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
       ) : (
         <>
           {/* Month navigation */}
-          <div className="flex items-center gap-2 md:gap-4">
-            <div className="flex items-center gap-1 md:gap-2">
-              <Button variant="outline" size="sm" onClick={() => navigateDate("prev")}>
-                <ChevronLeft className="h-4 w-4" />
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => navigateDate("next")}>
-                <ChevronRight className="h-4 w-4" />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 md:gap-4">
+              <div className="flex items-center gap-1 md:gap-2">
+                <Button variant="outline" size="sm" onClick={() => navigateDate("prev")}>
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => navigateDate("next")}>
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+              <h2 className="text-sm md:text-xl font-semibold capitalize">
+                {format(currentDate, "MMMM yyyy", { locale: dateLocale })}
+              </h2>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground"
+                onClick={() => setCurrentDate(new Date())}
+              >
+                {t("calendar.today")}
               </Button>
             </div>
-            <h2 className="text-sm md:text-xl font-semibold capitalize">
-              {format(currentDate, "MMMM yyyy", { locale: dateLocale })}
-            </h2>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-muted-foreground"
-              onClick={() => setCurrentDate(new Date())}
-            >
-              {t("calendar.today")}
-            </Button>
+            {eventTypeFilter}
           </div>
 
           {/* Month grid */}
@@ -784,7 +861,8 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
                                 event.eventType === "Visita" && "bg-blue-500",
                                 event.eventType === "Llamada" && "bg-green-500",
                                 event.eventType === "Seguimiento" && "bg-orange-500",
-                                !["Visita", "Llamada", "Seguimiento"].includes(event.eventType) && "bg-gray-400"
+                                event.eventType === TASK_EVENT_TYPE && "bg-purple-500",
+                                event.eventType !== "Visita" && event.eventType !== "Llamada" && event.eventType !== "Seguimiento" && event.eventType !== TASK_EVENT_TYPE && "bg-gray-400"
                               )}
                             />
                           ))}
@@ -807,6 +885,14 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-sm bg-orange-100 border border-orange-300" />
                   {t("calendar.follow_up")}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-purple-100 border border-purple-300" />
+                  {t("calendar.task")}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-gray-100 border border-gray-300" />
+                  {t("calendar.property_communications")}
                 </span>
               </div>
             </CardContent>

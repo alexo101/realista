@@ -5,6 +5,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useSectionVisibility } from "@/hooks/use-section-visibility";
 import { useUser } from "@/contexts/user-context";
 import { useLanguage } from "@/contexts/language-context";
+import { PROPERTY_COMMUNICATION_TYPES } from "@shared/calendar-events";
 import {
   type Property,
   type Client,
@@ -184,21 +185,7 @@ const PAYMENT_CONCEPTS = [
   "Costes de burofax o notificaciones formales",
 ];
 
-const COMMUNICATION_TYPES = [
-  "Actualización renta",
-  "Desalojo",
-  "Devolución de fianza",
-  "Entrega de llave",
-  "Finalización de contrato",
-  "Incidencia en la propiedad",
-  "Inclusión en fichero de morosos",
-  "Inspección de propiedad",
-  "Mantenimiento",
-  "Obras",
-  "Pago suministro",
-  "Reparación",
-  "Retraso de pago",
-];
+const COMMUNICATION_TYPES = PROPERTY_COMMUNICATION_TYPES;
 
 export function PropertyManagement({ property, onBack, onEdit }: PropertyManagementProps) {
   const { toast } = useToast();

@@ -358,8 +358,9 @@ export interface IStorage {
 
   // Agent Calendar Events
   createAgentEvent(eventData: InsertAgentEvent): Promise<AgentEvent>;
-  getAgentEvents(agentId: number, startDate?: string, endDate?: string): Promise<AgentEvent[]>;
-  getAllAgentEventsPaginated(agentId: number, page: number, limit: number): Promise<{ events: AgentEvent[], total: number }>;
+  getAgentEvent(id: number): Promise<AgentEvent | undefined>;
+  getAgentEvents(agentId: number, startDate?: string, endDate?: string, eventTypes?: string[]): Promise<AgentEvent[]>;
+  getAllAgentEventsPaginated(agentId: number, page: number, limit: number, eventTypes?: string[]): Promise<{ events: AgentEvent[], total: number }>;
   updateAgentEvent(id: number, eventData: Partial<InsertAgentEvent>): Promise<AgentEvent>;
   deleteAgentEvent(id: number): Promise<void>;
 
@@ -3739,46 +3740,50 @@ export class DatabaseStorage implements IStorage {
     return computeEffectiveStatus(result);
   }
 
-  async getAgentEvents(agentId: number, startDate?: string, endDate?: string): Promise<AgentEvent[]> {
-    let query = db
-      .select()
-      .from(agentEvents)
-      .where(eq(agentEvents.agentId, agentId));
-    
-    if (startDate && endDate) {
-      query = query.where(
-        and(
-          eq(agentEvents.agentId, agentId),
-          gte(agentEvents.eventDate, startDate),
-          lte(agentEvents.eventDate, endDate)
-        )
-      );
-    }
-    
-    const events = await query.orderBy(agentEvents.eventDate, agentEvents.eventTime);
-    return events.map(computeEffectiveStatus);
+  async getAgentEvent(id: number): Promise<AgentEvent | undefined> {
+    const [event] = await db.select().from(agentEvents).where(eq(agentEvents.id, id));
+    return event ? computeEffectiveStatus(event) : undefined;
   }
 
-  async getAllAgentEventsPaginated(agentId: number, page: number, limit: number): Promise<{ events: AgentEvent[], total: number }> {
-    const offset = (page - 1) * limit;
-    
-    // Get total count
-    const [totalResult] = await db
-      .select({ count: count() })
-      .from(agentEvents)
-      .where(eq(agentEvents.agentId, agentId));
-    
-    // Get paginated events
+  private agentEventConditions(agentId: number, startDate?: string, endDate?: string, eventTypes?: string[]) {
+    const conditions = [eq(agentEvents.agentId, agentId)];
+    if (startDate && endDate) {
+      conditions.push(gte(agentEvents.eventDate, startDate), lte(agentEvents.eventDate, endDate));
+    }
+    if (eventTypes && eventTypes.length > 0) {
+      conditions.push(inArray(agentEvents.eventType, eventTypes));
+    }
+    return and(...conditions);
+  }
+
+  async getAgentEvents(agentId: number, startDate?: string, endDate?: string, eventTypes?: string[]): Promise<AgentEvent[]> {
     const events = await db
       .select()
       .from(agentEvents)
-      .where(eq(agentEvents.agentId, agentId))
+      .where(this.agentEventConditions(agentId, startDate, endDate, eventTypes))
+      .orderBy(agentEvents.eventDate, agentEvents.eventTime);
+    return events.map((event) => computeEffectiveStatus(event));
+  }
+
+  async getAllAgentEventsPaginated(agentId: number, page: number, limit: number, eventTypes?: string[]): Promise<{ events: AgentEvent[], total: number }> {
+    const offset = (page - 1) * limit;
+    const where = this.agentEventConditions(agentId, undefined, undefined, eventTypes);
+
+    const [totalResult] = await db
+      .select({ count: count() })
+      .from(agentEvents)
+      .where(where);
+
+    const events = await db
+      .select()
+      .from(agentEvents)
+      .where(where)
       .orderBy(desc(agentEvents.eventDate), desc(agentEvents.eventTime))
       .limit(limit)
       .offset(offset);
-    
+
     return {
-      events: events.map(computeEffectiveStatus),
+      events: events.map((event) => computeEffectiveStatus(event)),
       total: totalResult.count
     };
   }
