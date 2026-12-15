@@ -24,7 +24,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ChevronLeft, ChevronRight, ChevronDown, MapPin, Plus, Pencil, Trash2, User, List, LayoutGrid, ListTodo } from "lucide-react";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AgentEventForm } from "@/components/AgentEventForm";
-import { TaskDetailDialog, TaskFormDialog, TaskIndicators, formatTaskDeadline, invalidateAgentTaskViews, taskStatusLabel, type TaskRecord } from "@/components/tasks/TaskUi";
+import { TaskDetailDialog, TaskIndicators, formatTaskDeadline, invalidateAgentTaskViews, taskStatusLabel, type TaskRecord } from "@/components/tasks/TaskUi";
 import { EventStatusBadge } from "@/components/EventStatusBadge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -34,7 +34,6 @@ import { cn } from "@/lib/utils";
 import { type AgentEvent } from "@shared/schema";
 import { CALENDAR_TYPE_FILTERS, PROPERTY_COMMUNICATION_FILTER, PROPERTY_COMMUNICATION_TYPES, TASK_EVENT_TYPE } from "@shared/calendar-events";
 import { useLanguage } from "@/contexts/language-context";
-import { useSectionVisibility } from "@/hooks/use-section-visibility";
 
 interface AgentCalendarProps {
   agentId: number;
@@ -53,14 +52,11 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
   const [defaultEventDate, setDefaultEventDate] = useState<string | undefined>();
   const [eventToDelete, setEventToDelete] = useState<AgentEvent | null>(null);
   const [selectedEventTypes, setSelectedEventTypes] = useState<string[]>([]);
-  const [showTaskForm, setShowTaskForm] = useState(false);
-  const [taskDefaultDate, setTaskDefaultDate] = useState<string | undefined>();
   const [selectedTask, setSelectedTask] = useState<TaskRecord | null>(null);
   const [taskToDelete, setTaskToDelete] = useState<TaskRecord | null>(null);
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { language, t } = useLanguage();
-  const tasksVisible = useSectionVisibility().isVisible("tasks");
   const dateLocale = language === "en" ? enUS : language === "fr" ? fr : language === "it" ? it : es;
   const weekdayLabels = [
     t("calendar.week_mon"),
@@ -461,17 +457,6 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
             <Plus className="h-4 w-4" />
             {t("calendar.new_event")}
           </Button>
-          {tasksVisible && (
-            <Button
-              variant="outline"
-              onClick={() => { setTaskDefaultDate(undefined); setShowTaskForm(true); }}
-              className="flex items-center gap-2"
-              data-testid="button-calendar-new-task"
-            >
-              <ListTodo className="h-4 w-4" />
-              {t("tasks.new")}
-            </Button>
-          )}
         </div>
       </div>
 
@@ -487,16 +472,6 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
           <Plus className="h-4 w-4" />
           {t("calendar.new_event")}
         </Button>
-        {tasksVisible && (
-          <Button
-            variant="outline"
-            onClick={() => { setTaskDefaultDate(undefined); setShowTaskForm(true); }}
-            className="w-full flex items-center justify-center gap-2"
-          >
-            <ListTodo className="h-4 w-4" />
-            {t("tasks.new")}
-          </Button>
-        )}
       </div>
 
       {displayMode === "list" ? (
@@ -1060,15 +1035,6 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
         </DialogContent>
       </Dialog>
 
-      <TaskFormDialog
-        open={showTaskForm}
-        onOpenChange={(open) => {
-          setShowTaskForm(open);
-          if (!open) setTaskDefaultDate(undefined);
-        }}
-        agentId={agentId}
-        defaultDate={taskDefaultDate}
-      />
       <TaskDetailDialog
         task={selectedTask}
         agentId={agentId}

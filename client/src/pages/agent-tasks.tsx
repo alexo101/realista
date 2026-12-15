@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { DndProvider, useDrag, useDrop } from "react-dnd";
@@ -80,6 +80,7 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
     },
   });
 
+  const pageSize = view === "board" ? 100 : 20;
   const filters = {
     quick,
     sort,
@@ -110,22 +111,17 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
         if (!response.ok) throw new Error("Failed to fetch tasks");
         return response.json() as Promise<{ tasks: TaskRecord[]; total: number }>;
       };
-      if (view !== "board") return loadPage(page, 20);
-      const first = await loadPage(1, 200);
-      const tasks = [...first.tasks];
-      let nextPage = 2;
-      while (tasks.length < first.total && nextPage <= 10) {
-        const more = await loadPage(nextPage, 200);
-        tasks.push(...more.tasks);
-        nextPage += 1;
-      }
-      return { tasks, total: first.total };
+      return loadPage(page, pageSize);
     },
   });
 
   const tasks = data?.tasks ?? [];
   const total = data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / 20));
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
 
   const remove = useMutation({
     mutationFn: async (task: TaskRecord) => apiRequest("DELETE", `/api/agent-tasks/${task.id}`),
@@ -170,10 +166,10 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <div className="flex items-center rounded-md border p-0.5">
-            <Button type="button" variant={view === "list" ? "default" : "ghost"} size="icon" className="h-8 w-8" aria-label={t("tasks.list_aria")} onClick={() => setView("list")}>
+            <Button type="button" variant={view === "list" ? "default" : "ghost"} size="icon" className="h-8 w-8" aria-label={t("tasks.list_aria")} onClick={() => { setView("list"); setPage(1); }}>
               <List className="h-4 w-4" />
             </Button>
-            <Button type="button" variant={view === "board" ? "default" : "ghost"} size="icon" className="h-8 w-8" aria-label={t("tasks.board_aria")} onClick={() => setView("board")}>
+            <Button type="button" variant={view === "board" ? "default" : "ghost"} size="icon" className="h-8 w-8" aria-label={t("tasks.board_aria")} onClick={() => { setView("board"); setPage(1); }}>
               <LayoutGrid className="h-4 w-4" />
             </Button>
           </div>
@@ -324,15 +320,6 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
               </table>
             </CardContent>
           </Card>
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">{t("tasks.page", { current: page, total: totalPages, count: total })}</p>
-              <div className="flex gap-2">
-                <Button type="button" variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>{t("tasks.previous")}</Button>
-                <Button type="button" variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage((current) => current + 1)}>{t("tasks.next")}</Button>
-              </div>
-            </div>
-          )}
         </>
       )}
 
@@ -352,6 +339,16 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
             ))}
           </div>
         </DndProvider>
+      )}
+
+      {!isLoading && !isError && totalPages > 1 && (
+        <div className="flex items-center justify-between">
+          <p className="text-sm text-muted-foreground">{t("tasks.page", { current: page, total: totalPages, count: total })}</p>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>{t("tasks.previous")}</Button>
+            <Button type="button" variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage((current) => current + 1)}>{t("tasks.next")}</Button>
+          </div>
+        </div>
       )}
 
       <TaskFormDialog open={creating} onOpenChange={setCreating} agentId={agentId} />

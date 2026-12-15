@@ -40,7 +40,6 @@ import {
 import { pendingFraudReports } from "@shared/fraud-report-review";
 import { TASK_EVENT_TYPE, eventTypesFromQueryValue, taskScheduleError } from "@shared/calendar-events";
 import {
-  nextCompletedAt,
   normalizeTaskWrite,
   taskPatchSchema,
   taskWriteSchema,
@@ -3309,7 +3308,6 @@ export async function registerRoutes(app: Express, options?: {
       const next = normalizeTaskWrite(merged.data);
       const updated = await storage.updateAgentTask(existing.id, {
         ...next,
-        completedAt: nextCompletedAt(existing, next.status),
         updatedAt: new Date(),
       });
       res.json(updated);

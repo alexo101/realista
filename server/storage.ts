@@ -3,11 +3,13 @@ import { cache } from "./cache";
 import { debugLog } from "./debugLog";
 import { publicAgentCondition, publicAgencyCondition } from "./services/profileClaimApproval";
 import {
+  asc,
   eq,
   sql,
   and,
   or,
   gte,
+  lt,
   lte,
   gt,
   arrayOverlaps,
@@ -20,8 +22,8 @@ import {
   count,
 } from "drizzle-orm";
 import { generateAgentSlug, generateAgencySlug, generatePropertySlug } from "@shared/slug-utils";
-import { computeEffectiveStatus } from "@shared/event-status";
-import { compareTasks, matchesTaskQuickFilter, type TaskListQuery } from "@shared/tasks";
+import { computeEffectiveStatus, getMadridNowKey } from "@shared/event-status";
+import { type TaskListQuery } from "@shared/tasks";
 import { preservesFinalClientPropertyStatus } from "@shared/client-property-status";
 export { computeEffectiveStatus } from "@shared/event-status";
 import {
@@ -3842,19 +3844,80 @@ export class DatabaseStorage implements IStorage {
     if (query.propertyUuid) conditions.push(eq(agentTasks.propertyUuid, query.propertyUuid));
     if (query.dueFrom) conditions.push(gte(agentTasks.dueDate, query.dueFrom));
     if (query.dueTo) conditions.push(lte(agentTasks.dueDate, query.dueTo));
-
-    const rows = await db.select().from(agentTasks).where(and(...conditions));
     const now = query.now ?? new Date();
+    const nowKey = getMadridNowKey(now);
+    const today = nowKey.slice(0, 10);
+    const currentTime = nowKey.slice(11, 16);
     const quick = query.quick ?? "all";
-    const filtered = rows.filter((task) => matchesTaskQuickFilter(task, quick, now));
-    filtered.sort((a, b) => compareTasks(a, b, query.sort ?? "workload", now));
+    if (quick === "completed") {
+      conditions.push(eq(agentTasks.status, "completed"));
+    } else if (quick !== "all") {
+      conditions.push(ne(agentTasks.status, "completed"));
+      if (quick === "today") {
+        conditions.push(eq(agentTasks.dueDate, today));
+      } else if (quick === "upcoming") {
+        conditions.push(gt(agentTasks.dueDate, today));
+      } else {
+        conditions.push(or(
+          lt(agentTasks.dueDate, today),
+          and(eq(agentTasks.dueDate, today), lt(agentTasks.dueTime, currentTime))!,
+        )!);
+      }
+    }
+
+    const deadline = [asc(agentTasks.dueDate), asc(agentTasks.dueTime)];
+    const sort = query.sort ?? "workload";
+    const orderBy = sort === "deadline"
+      ? [...deadline, asc(agentTasks.id)]
+      : sort === "status"
+        ? [
+            sql`CASE ${agentTasks.status} WHEN 'todo' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END`,
+            ...deadline,
+            asc(agentTasks.id),
+          ]
+        : sort === "priority"
+          ? [
+              sql`CASE ${agentTasks.priority} WHEN 'high' THEN 0 WHEN 'medium' THEN 1 WHEN 'low' THEN 2 ELSE 3 END`,
+              ...deadline,
+              asc(agentTasks.id),
+            ]
+          : [
+              sql`CASE
+                WHEN ${agentTasks.status} = 'completed' THEN 2
+                WHEN (${agentTasks.dueDate} || 'T' || ${agentTasks.dueTime}) < ${nowKey} THEN 0
+                ELSE 1
+              END`,
+              ...deadline,
+              asc(agentTasks.id),
+            ];
+
+    const where = and(...conditions);
     const page = Math.max(1, query.page ?? 1);
     const limit = Math.min(200, Math.max(1, query.limit ?? 20));
-    return { tasks: filtered.slice((page - 1) * limit, page * limit), total: filtered.length };
+    const offset = (page - 1) * limit;
+    const [tasks, countResult] = await Promise.all([
+      db.select().from(agentTasks).where(where).orderBy(...orderBy).limit(limit).offset(offset),
+      db.select({ total: count() }).from(agentTasks).where(where),
+    ]);
+    return { tasks, total: Number(countResult[0]?.total ?? 0) };
   }
 
   async updateAgentTask(id: number, task: Partial<typeof agentTasks.$inferInsert>): Promise<AgentTask> {
-    const [updated] = await db.update(agentTasks).set(task).where(eq(agentTasks.id, id)).returning();
+    const updates = {
+      ...task,
+      ...(task.status !== undefined
+        ? {
+            completedAt: task.status === "completed"
+              ? sql`CASE
+                  WHEN ${agentTasks.status} = 'completed' AND ${agentTasks.completedAt} IS NOT NULL
+                    THEN ${agentTasks.completedAt}
+                  ELSE now()
+                END`
+              : null,
+          }
+        : {}),
+    };
+    const [updated] = await db.update(agentTasks).set(updates).where(eq(agentTasks.id, id)).returning();
     if (!updated) throw new Error("Agent task not found");
     return updated;
   }
@@ -3872,24 +3935,55 @@ export class DatabaseStorage implements IStorage {
     limit?: number;
     descending?: boolean;
   }): Promise<{ items: Array<{ kind: "event"; event: AgentEvent } | { kind: "task"; task: AgentTask }>; total: number }> {
-    const events = await this.getAgentEvents(agentId, options.startDate, options.endDate, options.eventTypes);
+    const eventWhere = this.agentEventConditions(agentId, options.startDate, options.endDate, options.eventTypes);
     const taskConditions = [eq(agentTasks.agentId, agentId)];
     if (options.startDate && options.endDate) {
       taskConditions.push(gte(agentTasks.dueDate, options.startDate), lte(agentTasks.dueDate, options.endDate));
     }
-    const tasks = options.includeTasks === false
-      ? []
-      : await db.select().from(agentTasks).where(and(...taskConditions));
+    const taskWhere = and(...taskConditions);
+    const offset = options.limit ? (Math.max(1, options.page ?? 1) - 1) * options.limit : 0;
+    const candidateLimit = options.limit ? offset + options.limit : undefined;
+    const descending = !!options.descending;
+    const eventOrder = descending
+      ? [desc(agentEvents.eventDate), desc(agentEvents.eventTime), desc(agentEvents.id)]
+      : [asc(agentEvents.eventDate), asc(agentEvents.eventTime), asc(agentEvents.id)];
+    const taskOrder = descending
+      ? [desc(agentTasks.dueDate), desc(agentTasks.dueTime), desc(agentTasks.id)]
+      : [asc(agentTasks.dueDate), asc(agentTasks.dueTime), asc(agentTasks.id)];
+
+    const [eventCount, taskCount, events, tasks] = await Promise.all([
+      db.select({ total: count() }).from(agentEvents).where(eventWhere),
+      options.includeTasks === false
+        ? Promise.resolve([{ total: 0 }])
+        : db.select({ total: count() }).from(agentTasks).where(taskWhere),
+      candidateLimit
+        ? db.select().from(agentEvents).where(eventWhere).orderBy(...eventOrder).limit(candidateLimit)
+        : db.select().from(agentEvents).where(eventWhere).orderBy(...eventOrder),
+      options.includeTasks === false
+        ? Promise.resolve([])
+        : candidateLimit
+          ? db.select().from(agentTasks).where(taskWhere).orderBy(...taskOrder).limit(candidateLimit)
+          : db.select().from(agentTasks).where(taskWhere).orderBy(...taskOrder),
+    ]);
     const items = [
       ...events.map((event) => ({ kind: "event" as const, event, key: `${event.eventDate}T${event.eventTime}` })),
       ...tasks.map((task) => ({ kind: "task" as const, task, key: `${task.dueDate}T${task.dueTime}` })),
-    ].sort((left, right) => options.descending ? right.key.localeCompare(left.key) : left.key.localeCompare(right.key));
-    const start = options.limit ? (Math.max(1, options.page ?? 1) - 1) * options.limit : 0;
-    const end = options.limit ? start + options.limit : items.length;
+    ].sort((left, right) => {
+      const chronological = left.key.localeCompare(right.key);
+      if (chronological) return descending ? -chronological : chronological;
+      const kindOrder = left.kind.localeCompare(right.kind);
+      const idOrder = left.kind === "event" && right.kind === "event"
+        ? left.event.id - right.event.id
+        : left.kind === "task" && right.kind === "task"
+          ? left.task.id - right.task.id
+          : 0;
+      return (descending ? -1 : 1) * (kindOrder || idOrder);
+    });
+    const end = candidateLimit ?? items.length;
     return {
-      total: items.length,
-      items: items.slice(start, end).map((item) => item.kind === "event"
-        ? { kind: "event" as const, event: item.event }
+      total: Number(eventCount[0]?.total ?? 0) + Number(taskCount[0]?.total ?? 0),
+      items: items.slice(offset, end).map((item) => item.kind === "event"
+        ? { kind: "event" as const, event: computeEffectiveStatus(item.event) }
         : { kind: "task" as const, task: item.task }),
     };
   }

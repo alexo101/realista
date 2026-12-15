@@ -10,7 +10,7 @@ test("module restrictions and ownership are enforced on current sessions", {
   assert.notEqual(process.env.NODE_ENV, "production");
   assert.ok(process.env.REPLIT_DEV_DOMAIN);
   const { db, pool } = await import("../db");
-  const { agents, agencies, agencyAgents, clients, properties, agentEvents, inquiries, reviews, propertyContracts, propertyIncidents, propertyDocuments } = await import("@shared/schema");
+  const { agents, agencies, agencyAgents, clients, properties, agentEvents, agentTasks, inquiries, reviews, propertyContracts, propertyIncidents, propertyDocuments } = await import("@shared/schema");
   const { eq, inArray } = await import("drizzle-orm");
   const { hashPassword } = await import("./password");
   const tag = randomUUID(), password = randomUUID(), hash = await hashPassword(password);
@@ -48,6 +48,10 @@ test("module restrictions and ownership are enforced on current sessions", {
     propertyIds.push(ownProperty.uuid, foreignProperty.uuid);
     const [event] = await db.insert(agentEvents).values({ agentId: a.id, clientId: ownClient.id, eventType: "Visita", eventDate: "2026-12-20", eventTime: "12:00" }).returning();
     const [foreignEvent] = await db.insert(agentEvents).values({ agentId: outsider.id, clientId: foreignClient.id, eventType: "Visita", eventDate: "2026-12-20", eventTime: "12:00" }).returning();
+    const [ownTask] = await db.insert(agentTasks).values({
+      agentId: a.id, agencyId: agency.id, name: "Guard task fixture",
+      dueDate: "2026-12-20", dueTime: "12:00", clientId: ownClient.id, propertyUuid: ownProperty.uuid,
+    }).returning();
     const [inquiry] = await db.insert(inquiries).values({ agentId: a.id, propertyUuid: ownProperty.uuid, name: ownClient.name, email: ownClient.email, phone: ownClient.phone, message: "Fixture" }).returning();
     const [contract] = await db.insert(propertyContracts).values({ propertyUuid: foreignProperty.uuid, tenantName: "Fixture", duration: "1", startDate: "2026-01-01", endDate: "2027-01-01", rentPrice: 1 }).returning();
     const [incident] = await db.insert(propertyIncidents).values({ propertyUuid: ownProperty.uuid, title: "Fixture" }).returning();
@@ -69,6 +73,7 @@ test("module restrictions and ownership are enforced on current sessions", {
     const cases = [
       { section: "clients", path: `/api/clients?agentId=${a.id}` },
       { section: "calendar", path: `/api/agents/${a.id}/events` },
+      { section: "tasks", path: `/api/agents/${a.id}/tasks` },
       { section: "messages", path: `/api/conversations/agent/${a.id}` },
       { section: "reviews", path: `/api/reviews/manage?userId=${a.id}` },
       { section: "propertyManager", path: `/api/properties/${ownProperty.uuid}/contracts` },
@@ -130,6 +135,64 @@ test("module restrictions and ownership are enforced on current sessions", {
     await db.update(agents).set({ sectionVisibility: {} }).where(eq(agents.id, a.id));
     assert.equal((await request(`/api/agents/${a.id}/clients`, foreign)).status, 403);
     assert.equal((await request(`/api/agents/${a.id}/events`, peer)).status, 403);
+    assert.equal((await request(`/api/agents/${a.id}/tasks`, peer)).status, 403, "agent task list is private");
+    assert.equal((await request(`/api/agent-tasks/${ownTask.id}`, peer)).status, 404, "another agent's task cannot be opened");
+    assert.equal((await request(`/api/agent-tasks/${ownTask.id}`, actor)).status, 200);
+    const createdTaskResponse = await request("/api/agent-tasks", actor, "POST", {
+      name: "Created through API",
+      dueDate: "2026-12-21",
+      dueTime: "13:00",
+      clientId: ownClient.id,
+      propertyUuid: ownProperty.uuid,
+      agentId: outsider.id,
+      agencyId: otherAgency.id,
+    });
+    assert.equal(createdTaskResponse.status, 201, "agent may create a task linked to accessible records");
+    const createdTask = await createdTaskResponse.json() as { id: number; agentId: number; agencyId: number; status: string; completedAt: string | null };
+    assert.equal(createdTask.agentId, a.id, "owner is derived from the authenticated session");
+    assert.equal(createdTask.agencyId, agency.id, "agency is derived from the authenticated session");
+    assert.equal(createdTask.status, "todo");
+    const firstTaskPage = await (await request(`/api/agents/${a.id}/tasks?sort=deadline&limit=1&page=1`, actor)).json() as { tasks: Array<{ id: number }>; total: number };
+    const secondTaskPage = await (await request(`/api/agents/${a.id}/tasks?sort=deadline&limit=1&page=2`, actor)).json() as { tasks: Array<{ id: number }>; total: number };
+    assert.ok(firstTaskPage.total >= 2, "task list returns the unpaged total");
+    assert.equal(firstTaskPage.tasks.length, 1);
+    assert.equal(secondTaskPage.tasks.length, 1);
+    assert.notEqual(firstTaskPage.tasks[0].id, secondTaskPage.tasks[0].id, "database pagination has no duplicates");
+    const calendarPageUrls = [1, 2, 3].map(page =>
+      `/api/agents/${a.id}/calendar-items?page=${page}&limit=1`,
+    );
+    const calendarPages = await Promise.all(calendarPageUrls.map(async url => {
+      const response = await request(url, actor);
+      assert.equal(response.status, 200);
+      return response.json() as Promise<{ items: Array<{ kind: string; event?: { id: number }; task?: { id: number } }>; total: number }>;
+    }));
+    assert.ok(calendarPages.every(page => page.total >= 3), "combined Calendar reports the count across event and task records");
+    const calendarKeys = calendarPages.flatMap(page => page.items.map(item =>
+      item.kind === "event" ? `event-${item.event?.id}` : `task-${item.task?.id}`,
+    ));
+    assert.equal(calendarKeys.length, 3);
+    assert.equal(new Set(calendarKeys).size, 3, "combined Calendar pages contain no duplicate or skipped rows");
+    assert.equal((await request("/api/agent-tasks", actor, "POST", {
+      name: "Foreign client", dueDate: "2026-12-21", dueTime: "13:00", clientId: foreignClient.id,
+    })).status, 403, "task cannot link to a client outside current CRM access");
+    assert.equal((await request("/api/agent-tasks", actor, "POST", {
+      name: "Foreign property", dueDate: "2026-12-21", dueTime: "13:00", propertyUuid: foreignProperty.uuid,
+    })).status, 403, "task cannot link to another agency's property");
+    assert.equal((await request("/api/agent-tasks", actor, "POST", {
+      name: "   ", dueDate: "2026-12-21", dueTime: "13:00",
+    })).status, 400, "backend rejects a blank task name");
+    const completionResponses = await Promise.all([
+      request(`/api/agent-tasks/${createdTask.id}`, actor, "PATCH", { status: "completed" }),
+      request(`/api/agent-tasks/${createdTask.id}`, actor, "PATCH", { status: "completed" }),
+    ]);
+    assert.ok(completionResponses.every(response => response.status === 200));
+    const completionResults = await Promise.all(completionResponses.map(response =>
+      response.json() as Promise<{ completedAt: string | null }>,
+    ));
+    assert.ok(completionResults[0].completedAt);
+    assert.equal(completionResults[1].completedAt, completionResults[0].completedAt, "concurrent completion preserves one timestamp");
+    const reopenedResponse = await request(`/api/agent-tasks/${createdTask.id}`, actor, "PATCH", { status: "in_progress" });
+    assert.equal((await reopenedResponse.json() as { completedAt: string | null }).completedAt, null, "reopening clears the completion timestamp");
     assert.equal((await request(`/api/agent-events/${foreignEvent.id}`, actor, "PATCH", { comments: "not allowed" })).status, 403);
     assert.equal((await request(`/api/agent-events/${event.id}`, actor, "PATCH", { comments: "allowed" })).status, 200);
     assert.equal((await request(`/api/conversations/agent/${a.id}`, foreign)).status, 403);
@@ -168,6 +231,7 @@ test("module restrictions and ownership are enforced on current sessions", {
   } finally {
     if (reviewId) await db.delete(reviews).where(eq(reviews.id, reviewId));
     if (propertyIds.length) await db.delete(properties).where(inArray(properties.uuid, propertyIds));
+    if (agentIds.length) await db.delete(agentTasks).where(inArray(agentTasks.agentId, agentIds));
     if (agentIds.length) await db.delete(agentEvents).where(inArray(agentEvents.agentId, agentIds));
     if (clientIds.length) {
       await pool.query(`DELETE FROM session WHERE sess->'user'->>'id' = ANY($1::text[]) AND sess->'user'->>'isClient' = 'true'`, [clientIds.map(String)]);

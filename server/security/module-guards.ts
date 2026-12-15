@@ -168,7 +168,7 @@ export function installModuleGuards(app: Express): void {
             delete req.body.createdAt;
             delete req.body.updatedAt;
             if (req.body.clientId && !(await canClient(Number(req.body.clientId)))) return deny();
-            if (req.body.propertyUuid && !(await canReferenceProperty(String(req.body.propertyUuid)))) return deny();
+            if (req.body.propertyUuid && !(await canProperty(String(req.body.propertyUuid)))) return deny();
           }
         }
 

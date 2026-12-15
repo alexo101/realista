@@ -657,18 +657,26 @@ export function RelatedTasks({
   const { t } = useLanguage();
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState<TaskRecord | null>(null);
-  const params = new URLSearchParams({ limit: "100", sort: "workload" });
-  if (clientId) params.set("clientId", String(clientId));
-  if (propertyUuid) params.set("propertyUuid", propertyUuid);
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
   const { data, isLoading, isError, refetch } = useQuery<{ tasks: TaskRecord[]; total: number }>({
-    queryKey: ["/api/agents", agentId, "tasks", clientId ? { clientId } : { propertyUuid }],
+    queryKey: ["/api/agents", agentId, "tasks", { clientId, propertyUuid, page }],
     queryFn: async () => {
+      const params = new URLSearchParams({ limit: String(pageSize), page: String(page), sort: "workload" });
+      if (clientId) params.set("clientId", String(clientId));
+      if (propertyUuid) params.set("propertyUuid", propertyUuid);
       const response = await fetch(`/api/agents/${agentId}/tasks?${params.toString()}`);
       if (!response.ok) throw new Error("Failed to fetch tasks");
       return response.json();
     },
   });
   const tasks = data?.tasks ?? [];
+  const total = data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
 
   return (
     <div className="space-y-4">
@@ -715,6 +723,21 @@ export function RelatedTasks({
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {!isLoading && !isError && totalPages > 1 && (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-sm text-muted-foreground">
+            {t("tasks.page", { current: page, total: totalPages, count: total })}
+          </p>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>
+              {t("tasks.previous")}
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage((current) => current + 1)}>
+              {t("tasks.next")}
+            </Button>
+          </div>
         </div>
       )}
       <TaskFormDialog
