@@ -416,19 +416,17 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
         value="list"
         aria-label={t("calendar.list_view_aria")}
         title={t("calendar.list_view")}
-        className="gap-1.5 px-3 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/90 data-[state=on]:hover:text-primary-foreground"
+        className="h-8 w-8 p-0 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/90 data-[state=on]:hover:text-primary-foreground"
       >
         <List className="h-4 w-4" />
-        <span className="hidden sm:inline">{t("calendar.list_view")}</span>
       </ToggleGroupItem>
       <ToggleGroupItem
         value="calendar"
         aria-label={t("calendar.calendar_view_aria")}
         title={t("calendar.calendar_view")}
-        className="gap-1.5 px-3 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/90 data-[state=on]:hover:text-primary-foreground"
+        className="h-8 w-8 p-0 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/90 data-[state=on]:hover:text-primary-foreground"
       >
         <CalendarDays className="h-4 w-4" />
-        <span className="hidden sm:inline">{t("calendar.calendar_view")}</span>
       </ToggleGroupItem>
     </ToggleGroup>
   );
