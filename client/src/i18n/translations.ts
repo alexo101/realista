@@ -1,5 +1,6 @@
 import { manageTranslations } from "./manage-translations";
 import { calendarTranslations } from "./calendar-translations";
+import { taskTranslations } from "./task-translations";
 import { clientProfileTranslations } from "./client-profile-translations";
 import { superAdminTranslations } from "./super-admin-translations";
 import { authTranslations } from "./auth-translations";
@@ -641,6 +642,7 @@ export const translations: Record<"es" | "en" | "fr" | "it", TranslationMap> = {
     ...manageTranslations.es,
     ...clientProfileTranslations.es,
     ...calendarTranslations.es,
+    ...taskTranslations.es,
     ...superAdminTranslations.es,
     ...authTranslations.es,
     ...tourTranslations.es,
@@ -1280,6 +1282,7 @@ export const translations: Record<"es" | "en" | "fr" | "it", TranslationMap> = {
     ...manageTranslations.en,
     ...clientProfileTranslations.en,
     ...calendarTranslations.en,
+    ...taskTranslations.en,
     ...superAdminTranslations.en,
     ...authTranslations.en,
     ...tourTranslations.en,
@@ -1919,6 +1922,7 @@ export const translations: Record<"es" | "en" | "fr" | "it", TranslationMap> = {
     ...manageTranslations.fr,
     ...clientProfileTranslations.fr,
     ...calendarTranslations.fr,
+    ...taskTranslations.fr,
     ...superAdminTranslations.fr,
     ...authTranslations.fr,
     ...tourTranslations.fr,
@@ -2558,6 +2562,7 @@ export const translations: Record<"es" | "en" | "fr" | "it", TranslationMap> = {
     ...manageTranslations.it,
     ...clientProfileTranslations.it,
     ...calendarTranslations.it,
+    ...taskTranslations.it,
     ...superAdminTranslations.it,
     ...authTranslations.it,
     ...tourTranslations.it,

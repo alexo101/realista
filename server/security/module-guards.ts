@@ -1,7 +1,7 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { and, eq, sql } from "drizzle-orm";
 import {
-  agentEvents, appointments, propertyContracts, propertyPayments,
+  agentEvents, agentTasks, appointments, propertyContracts, propertyPayments,
   propertyDocuments, propertyIncidents, propertyCommunications, reviews,
 } from "@shared/schema";
 import type { SectionKey } from "@shared/section-visibility";
@@ -31,8 +31,11 @@ export function installModuleGuards(app: Express): void {
       : path.match(/^\/api\/clients\/([^/]+)(?:\/(profile|visit-requests|property-statuses|linked-properties)(?:\/.*)?)?$/i);
     const agentClients = path.match(/^\/api\/agents\/([^/]+)\/clients$/i);
     const agentEventsPath = path.match(/^\/api\/agents\/([^/]+)\/events(?:\/all)?$/i);
+    const agentTasksPath = path.match(/^\/api\/agents\/([^/]+)\/tasks$/i);
+    const calendarItemsPath = path.match(/^\/api\/agents\/([^/]+)\/calendar-items$/i);
     const agentVisits = path.match(/^\/api\/agents\/([^/]+)\/visit-requests$/i);
     const eventPath = path.match(/^\/api\/agent-events(?:\/([^/]+))?$/i);
+    const taskPath = path.match(/^\/api\/agent-tasks(?:\/([^/]+))?$/i);
     const appointmentPath = path.match(/^\/api\/appointments(?:\/(agent|client)\/([^/]+)|\/([^/]+))?$/i);
     const visitStatus = path.match(/^\/api\/property-visit-requests\/([^/]+)\/status$/i);
     const visitCreate = routePath === "/api/property-visit-requests" && method === "POST";
@@ -49,7 +52,7 @@ export function installModuleGuards(app: Express): void {
     const reviewManage = routePath === "/api/reviews/manage" || routePath === "/api/review-requests";
     const workday = routePath.startsWith("/api/work-sessions");
     const absence = routePath.startsWith("/api/absence-requests") || routePath.startsWith("/api/absence-approvers");
-    if (!(clientDetail || agentClients || agentEventsPath || agentVisits || eventPath ||
+    if (!(clientDetail || agentClients || agentEventsPath || agentTasksPath || calendarItemsPath || agentVisits || eventPath || taskPath ||
       appointmentPath || visitStatus || visitCreate || conversation || inquiry || reviewRequest || reviewAction ||
       managedProperty || propertyClients || incidentUpdates || fileDocument || documentUpload ||
       clientRoot || reviewManage || workday || absence)) return next();
@@ -64,7 +67,8 @@ export function installModuleGuards(app: Express): void {
           : workday ? "workdayControl" : absence ? "absenceControl"
           : conversation || inquiry ? "messages"
           : reviewRequest || reviewAction || reviewManage ? "reviews"
-          : eventPath || agentEventsPath || agentVisits || appointmentPath || visitStatus || visitCreate || clientDetail?.[2]?.toLowerCase() === "visit-requests"
+          : taskPath || agentTasksPath ? "tasks"
+          : eventPath || agentEventsPath || calendarItemsPath || agentVisits || appointmentPath || visitStatus || visitCreate || clientDetail?.[2]?.toLowerCase() === "visit-requests"
             ? "calendar" : "clients";
 
         // Client-facing access is limited below to the client's own records.
@@ -81,14 +85,14 @@ export function installModuleGuards(app: Express): void {
         // Match arbitrary path segments like Express does, then reject malformed
         // numeric IDs instead of letting parseInt turn "123x" into 123.
         const idSegments = [
-          clientDetail?.[1], eventPath?.[1], appointmentPath?.[2], appointmentPath?.[3],
+          clientDetail?.[1], eventPath?.[1], taskPath?.[1], appointmentPath?.[2], appointmentPath?.[3],
           visitStatus?.[1], reviewAction?.[1], incidentUpdates?.[1],
           inquiry?.[1]?.split("/")[inquiry[1].toLowerCase().startsWith("agent/") ? 1 : 0],
         ].filter((value): value is string => value !== undefined);
         if (idSegments.some(value => !validId(value))) {
           return res.status(400).json({ message: "Identificador inválido" });
         }
-        for (const match of [agentClients, agentEventsPath, agentVisits, reviewRequest]) {
+        for (const match of [agentClients, agentEventsPath, agentTasksPath, calendarItemsPath, agentVisits, reviewRequest]) {
           if (match && /^\d/.test(match[1]) && !validId(match[1])) {
             return res.status(400).json({ message: "Identificador inválido" });
           }
@@ -145,6 +149,28 @@ export function installModuleGuards(app: Express): void {
         }
         if ((agentEventsPath && !(await ownAgent(agentEventsPath[1]))) ||
             (agentVisits && !(await ownAgent(agentVisits[1])))) return deny();
+
+        if (agentTasksPath || calendarItemsPath) {
+          const identifier = (agentTasksPath ?? calendarItemsPath)![1];
+          const id = await resolveAgent(identifier);
+          if (user.isClient || id !== user.id) return deny();
+        }
+        if (taskPath) {
+          if (user.isClient) return deny();
+          if (taskPath[1]) {
+            const [task] = await db.select().from(agentTasks).where(eq(agentTasks.id, Number(taskPath[1])));
+            if (!task || task.agentId !== user.id) return res.status(404).json({ message: "Task not found" });
+          }
+          if (method !== "GET" && req.body) {
+            delete req.body.agentId;
+            delete req.body.agencyId;
+            delete req.body.completedAt;
+            delete req.body.createdAt;
+            delete req.body.updatedAt;
+            if (req.body.clientId && !(await canClient(Number(req.body.clientId)))) return deny();
+            if (req.body.propertyUuid && !(await canReferenceProperty(String(req.body.propertyUuid)))) return deny();
+          }
+        }
 
         if (eventPath) {
           if (user.isClient) return deny();

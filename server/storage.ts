@@ -21,6 +21,7 @@ import {
 } from "drizzle-orm";
 import { generateAgentSlug, generateAgencySlug, generatePropertySlug } from "@shared/slug-utils";
 import { computeEffectiveStatus } from "@shared/event-status";
+import { compareTasks, matchesTaskQuickFilter, type TaskListQuery } from "@shared/tasks";
 import { preservesFinalClientPropertyStatus } from "@shared/client-property-status";
 export { computeEffectiveStatus } from "@shared/event-status";
 import {
@@ -85,6 +86,8 @@ import {
   agentEvents,
   type AgentEvent,
   type InsertAgentEvent,
+  agentTasks,
+  type AgentTask,
   fraudReports,
   type FraudReport,
   type InsertFraudReport,
@@ -363,6 +366,20 @@ export interface IStorage {
   getAllAgentEventsPaginated(agentId: number, page: number, limit: number, eventTypes?: string[]): Promise<{ events: AgentEvent[], total: number }>;
   updateAgentEvent(id: number, eventData: Partial<InsertAgentEvent>): Promise<AgentEvent>;
   deleteAgentEvent(id: number): Promise<void>;
+  createAgentTask(task: typeof agentTasks.$inferInsert): Promise<AgentTask>;
+  getAgentTask(id: number): Promise<AgentTask | undefined>;
+  listAgentTasks(agentId: number, query: TaskListQuery): Promise<{ tasks: AgentTask[]; total: number }>;
+  updateAgentTask(id: number, task: Partial<typeof agentTasks.$inferInsert>): Promise<AgentTask>;
+  deleteAgentTask(id: number): Promise<void>;
+  listCalendarItems(agentId: number, options: {
+    startDate?: string;
+    endDate?: string;
+    eventTypes?: string[];
+    includeTasks?: boolean;
+    page?: number;
+    limit?: number;
+    descending?: boolean;
+  }): Promise<{ items: Array<{ kind: "event"; event: AgentEvent } | { kind: "task"; task: AgentTask }>; total: number }>;
 
   // Fraud Reporting
   createFraudReport(reportData: InsertFraudReport): Promise<FraudReport>;
@@ -3804,6 +3821,77 @@ export class DatabaseStorage implements IStorage {
 
   async deleteAgentEvent(id: number): Promise<void> {
     await db.delete(agentEvents).where(eq(agentEvents.id, id));
+  }
+
+  async createAgentTask(task: typeof agentTasks.$inferInsert): Promise<AgentTask> {
+    const [created] = await db.insert(agentTasks).values(task).returning();
+    return created;
+  }
+
+  async getAgentTask(id: number): Promise<AgentTask | undefined> {
+    const [task] = await db.select().from(agentTasks).where(eq(agentTasks.id, id));
+    return task;
+  }
+
+  async listAgentTasks(agentId: number, query: TaskListQuery): Promise<{ tasks: AgentTask[]; total: number }> {
+    const conditions = [eq(agentTasks.agentId, agentId)];
+    if (query.status) conditions.push(eq(agentTasks.status, query.status));
+    if (query.priority === "none") conditions.push(isNull(agentTasks.priority));
+    else if (query.priority) conditions.push(eq(agentTasks.priority, query.priority));
+    if (query.clientId) conditions.push(eq(agentTasks.clientId, query.clientId));
+    if (query.propertyUuid) conditions.push(eq(agentTasks.propertyUuid, query.propertyUuid));
+    if (query.dueFrom) conditions.push(gte(agentTasks.dueDate, query.dueFrom));
+    if (query.dueTo) conditions.push(lte(agentTasks.dueDate, query.dueTo));
+
+    const rows = await db.select().from(agentTasks).where(and(...conditions));
+    const now = query.now ?? new Date();
+    const quick = query.quick ?? "all";
+    const filtered = rows.filter((task) => matchesTaskQuickFilter(task, quick, now));
+    filtered.sort((a, b) => compareTasks(a, b, query.sort ?? "workload", now));
+    const page = Math.max(1, query.page ?? 1);
+    const limit = Math.min(200, Math.max(1, query.limit ?? 20));
+    return { tasks: filtered.slice((page - 1) * limit, page * limit), total: filtered.length };
+  }
+
+  async updateAgentTask(id: number, task: Partial<typeof agentTasks.$inferInsert>): Promise<AgentTask> {
+    const [updated] = await db.update(agentTasks).set(task).where(eq(agentTasks.id, id)).returning();
+    if (!updated) throw new Error("Agent task not found");
+    return updated;
+  }
+
+  async deleteAgentTask(id: number): Promise<void> {
+    await db.delete(agentTasks).where(eq(agentTasks.id, id));
+  }
+
+  async listCalendarItems(agentId: number, options: {
+    startDate?: string;
+    endDate?: string;
+    eventTypes?: string[];
+    includeTasks?: boolean;
+    page?: number;
+    limit?: number;
+    descending?: boolean;
+  }): Promise<{ items: Array<{ kind: "event"; event: AgentEvent } | { kind: "task"; task: AgentTask }>; total: number }> {
+    const events = await this.getAgentEvents(agentId, options.startDate, options.endDate, options.eventTypes);
+    const taskConditions = [eq(agentTasks.agentId, agentId)];
+    if (options.startDate && options.endDate) {
+      taskConditions.push(gte(agentTasks.dueDate, options.startDate), lte(agentTasks.dueDate, options.endDate));
+    }
+    const tasks = options.includeTasks === false
+      ? []
+      : await db.select().from(agentTasks).where(and(...taskConditions));
+    const items = [
+      ...events.map((event) => ({ kind: "event" as const, event, key: `${event.eventDate}T${event.eventTime}` })),
+      ...tasks.map((task) => ({ kind: "task" as const, task, key: `${task.dueDate}T${task.dueTime}` })),
+    ].sort((left, right) => options.descending ? right.key.localeCompare(left.key) : left.key.localeCompare(right.key));
+    const start = options.limit ? (Math.max(1, options.page ?? 1) - 1) * options.limit : 0;
+    const end = options.limit ? start + options.limit : items.length;
+    return {
+      total: items.length,
+      items: items.slice(start, end).map((item) => item.kind === "event"
+        ? { kind: "event" as const, event: item.event }
+        : { kind: "task" as const, task: item.task }),
+    };
   }
 
   // Fraud Reporting methods

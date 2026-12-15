@@ -1,6 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
-import { Home, Menu, X, Sparkles, Calendar, Users, MessageSquare, UserCircle, Building, Building2, Star } from "lucide-react";
+import { Home, Menu, X, Sparkles, Calendar, Users, MessageSquare, UserCircle, Building, Building2, Star, ListTodo } from "lucide-react";
 import { UserMenu } from "./UserMenu";
 import { LanguageSelector } from "./LanguageSelector";
 import { useUser } from "@/contexts/user-context";
@@ -194,6 +194,21 @@ export function Navbar() {
                 >
                   <Calendar className="h-5 w-5" />
                   <span>{t('nav.calendar')}</span>
+                </button>
+              )}
+
+              {isRouteVisible("tareas") && (
+                <button
+                  onClick={() => handleManageNavigate("tareas")}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors ${
+                    isManagePage && currentSection === "tareas"
+                      ? "bg-primary text-white"
+                      : "hover:bg-gray-100"
+                  }`}
+                  data-testid="nav-tareas"
+                >
+                  <ListTodo className="h-5 w-5" />
+                  <span>{t('nav.tasks')}</span>
                 </button>
               )}
 

@@ -38,7 +38,18 @@ import {
   AGENCY_BUSINESS_TYPES,
 } from "@shared/schema";
 import { pendingFraudReports } from "@shared/fraud-report-review";
-import { eventTypesFromQueryValue, taskScheduleError } from "@shared/calendar-events";
+import { TASK_EVENT_TYPE, eventTypesFromQueryValue, taskScheduleError } from "@shared/calendar-events";
+import {
+  nextCompletedAt,
+  normalizeTaskWrite,
+  taskPatchSchema,
+  taskWriteSchema,
+  type TaskListQuery,
+  type TaskPriority,
+  type TaskQuickFilter,
+  type TaskSort,
+  type TaskStatus,
+} from "@shared/tasks";
 import { z } from "zod";
 import { registerClaimRoutes } from "./claimRoutes";
 import {
@@ -3170,6 +3181,153 @@ export async function registerRoutes(app: Express, options?: {
     } catch (error) {
       console.error('Error updating agent event:', error);
       res.status(500).json({ message: "Failed to update agent event" });
+    }
+  });
+
+  const taskListQuery = (query: Request["query"]): TaskListQuery => {
+    const quick = ["all", "today", "upcoming", "overdue", "completed"].includes(String(query.quick))
+      ? String(query.quick) as TaskQuickFilter
+      : "all";
+    const status = ["todo", "in_progress", "completed"].includes(String(query.status))
+      ? String(query.status) as TaskStatus
+      : undefined;
+    const priority = query.priority === "none" || ["low", "medium", "high"].includes(String(query.priority))
+      ? String(query.priority) as TaskPriority | "none"
+      : undefined;
+    const sort = ["workload", "deadline", "priority", "status"].includes(String(query.sort))
+      ? String(query.sort) as TaskSort
+      : "workload";
+    const clientId = Number(query.clientId);
+    return {
+      quick,
+      status,
+      priority,
+      sort,
+      dueFrom: typeof query.dueFrom === "string" ? query.dueFrom : undefined,
+      dueTo: typeof query.dueTo === "string" ? query.dueTo : undefined,
+      clientId: Number.isInteger(clientId) && clientId > 0 ? clientId : undefined,
+      propertyUuid: typeof query.propertyUuid === "string" && query.propertyUuid ? query.propertyUuid : undefined,
+      page: Math.max(1, parseInt(String(query.page ?? "1"), 10) || 1),
+      limit: Math.min(200, Math.max(1, parseInt(String(query.limit ?? "20"), 10) || 20)),
+    };
+  };
+
+  app.get("/api/agents/:identifier/tasks", async (req, res) => {
+    try {
+      const agentId = parseInt(req.params.identifier, 10);
+      if (!Number.isInteger(agentId) || agentId !== req.user?.id) {
+        return res.status(403).json({ message: "No tienes permisos para acceder a este recurso" });
+      }
+      const result = await storage.listAgentTasks(agentId, taskListQuery(req.query));
+      res.json(result);
+    } catch (error) {
+      console.error("Error listing tasks:", error);
+      res.status(500).json({ message: "Failed to list tasks" });
+    }
+  });
+
+  app.get("/api/agents/:identifier/calendar-items", async (req, res) => {
+    try {
+      const identifier = req.params.identifier;
+      const parsed = parseInt(identifier, 10);
+      const agent = Number.isInteger(parsed)
+        ? { id: parsed }
+        : await storage.getAgentBySlug(identifier);
+      if (!agent) return res.status(404).json({ message: "Agent not found" });
+      if (agent.id !== req.user?.id) {
+        return res.status(403).json({ message: "No tienes permisos para acceder a este recurso" });
+      }
+      const { visibility } = await getSectionVisibilityForUser(req.user!);
+      const eventTypes = eventTypesFromQueryValue(req.query.eventTypes) ?? undefined;
+      const includeTasks = visibility.tasks && (eventTypes === undefined || eventTypes.includes(TASK_EVENT_TYPE));
+      const startDate = typeof req.query.startDate === "string" ? req.query.startDate : undefined;
+      const endDate = typeof req.query.endDate === "string" ? req.query.endDate : undefined;
+      const paged = !startDate || !endDate;
+      const result = await storage.listCalendarItems(agent.id, {
+        startDate,
+        endDate,
+        eventTypes,
+        includeTasks,
+        descending: paged,
+        page: paged ? Math.max(1, parseInt(String(req.query.page ?? "1"), 10) || 1) : undefined,
+        limit: paged ? Math.min(100, Math.max(1, parseInt(String(req.query.limit ?? "20"), 10) || 20)) : undefined,
+      });
+      res.json(result);
+    } catch (error) {
+      console.error("Error listing calendar items:", error);
+      res.status(500).json({ message: "Failed to list calendar items" });
+    }
+  });
+
+  app.get("/api/agent-tasks/:id", async (req, res) => {
+    try {
+      const task = await storage.getAgentTask(parseInt(req.params.id, 10));
+      if (!task || task.agentId !== req.user?.id) return res.status(404).json({ message: "Task not found" });
+      res.json(task);
+    } catch (error) {
+      console.error("Error getting task:", error);
+      res.status(500).json({ message: "Failed to get task" });
+    }
+  });
+
+  app.post("/api/agent-tasks", async (req, res) => {
+    try {
+      const parsed = taskWriteSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "A task requires a name, valid date and valid time" });
+      const task = normalizeTaskWrite(parsed.data);
+      const created = await storage.createAgentTask({
+        ...task,
+        agentId: req.user!.id,
+        agencyId: req.user!.agencyId ?? null,
+        completedAt: task.status === "completed" ? new Date() : null,
+        updatedAt: new Date(),
+      });
+      res.status(201).json(created);
+    } catch (error) {
+      console.error("Error creating task:", error);
+      res.status(500).json({ message: "Failed to create task" });
+    }
+  });
+
+  app.patch("/api/agent-tasks/:id", async (req, res) => {
+    try {
+      const existing = await storage.getAgentTask(parseInt(req.params.id, 10));
+      if (!existing || existing.agentId !== req.user?.id) return res.status(404).json({ message: "Task not found" });
+      const parsed = taskPatchSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "A task requires a name, valid date and valid time" });
+      const merged = taskWriteSchema.safeParse({
+        name: parsed.data.name ?? existing.name,
+        notes: parsed.data.notes !== undefined ? parsed.data.notes : existing.notes,
+        dueDate: parsed.data.dueDate ?? existing.dueDate,
+        dueTime: parsed.data.dueTime ?? existing.dueTime,
+        status: parsed.data.status ?? existing.status,
+        priority: parsed.data.priority !== undefined ? parsed.data.priority : existing.priority,
+        clientId: parsed.data.clientId !== undefined ? parsed.data.clientId : existing.clientId,
+        propertyUuid: parsed.data.propertyUuid !== undefined ? parsed.data.propertyUuid : existing.propertyUuid,
+      });
+      if (!merged.success) return res.status(400).json({ message: "A task requires a name, valid date and valid time" });
+      const next = normalizeTaskWrite(merged.data);
+      const updated = await storage.updateAgentTask(existing.id, {
+        ...next,
+        completedAt: nextCompletedAt(existing, next.status),
+        updatedAt: new Date(),
+      });
+      res.json(updated);
+    } catch (error) {
+      console.error("Error updating task:", error);
+      res.status(500).json({ message: "Failed to update task" });
+    }
+  });
+
+  app.delete("/api/agent-tasks/:id", async (req, res) => {
+    try {
+      const existing = await storage.getAgentTask(parseInt(req.params.id, 10));
+      if (!existing || existing.agentId !== req.user?.id) return res.status(404).json({ message: "Task not found" });
+      await storage.deleteAgentTask(existing.id);
+      res.json({ message: "Task deleted" });
+    } catch (error) {
+      console.error("Error deleting task:", error);
+      res.status(500).json({ message: "Failed to delete task" });
     }
   });
 

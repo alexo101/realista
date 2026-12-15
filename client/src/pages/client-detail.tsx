@@ -26,6 +26,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { AgentEventForm } from "@/components/AgentEventForm";
+import { RelatedTasks } from "@/components/tasks/TaskUi";
 import { ClientHistoryTimeline } from "@/components/ClientHistoryTimeline";
 import { CitySearchSelect } from "@/components/CitySearchSelect";
 import { LinkPropertyDialog } from "@/components/LinkPropertyDialog";
@@ -439,6 +440,11 @@ export default function ClientDetailPage({ embedded = false }: { embedded?: bool
             <TabsTrigger value="history" className="flex-1" data-testid="tab-client-history">
               {t("manage.client_history.title")}
             </TabsTrigger>
+            {sectionVisibility.isVisible("tasks") && (
+              <TabsTrigger value="tasks" className="flex-1" data-testid="tab-client-tasks">
+                {t("tasks.title")}
+              </TabsTrigger>
+            )}
           </TabsList>
 
           <TabsContent value="profile" className="mt-0">
@@ -874,6 +880,20 @@ export default function ClientDetailPage({ embedded = false }: { embedded?: bool
               )}
             </ClientHistoryTimeline>
           </TabsContent>
+
+          {sectionVisibility.isVisible("tasks") && user?.id && (
+            <TabsContent value="tasks" className="mt-0">
+              <Card>
+                <CardContent className="pt-6">
+                  <RelatedTasks
+                    agentId={user.id}
+                    agentName={`${user.name || ""} ${user.surname || ""}`.trim() || user.email}
+                    clientId={clientId}
+                  />
+                </CardContent>
+              </Card>
+            </TabsContent>
+          )}
         </Tabs>
       </div>
   );

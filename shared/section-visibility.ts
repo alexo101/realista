@@ -6,6 +6,7 @@ import { z } from "zod";
  */
 export const SECTION_KEYS = [
   "calendar",
+  "tasks",
   "clients",
   "clientSharing",
   "messages",
@@ -29,6 +30,7 @@ export const DEFAULT_SECTION_VISIBILITY: SectionVisibility = Object.fromEntries(
 /** Dashboard route slugs (`/gestionar/:agentUuid/:section`) gated by a key. */
 export const SECTION_ROUTE_MAP: Record<string, SectionKey> = {
   calendario: "calendar",
+  tareas: "tasks",
   clientes: "clients",
   mensajes: "messages",
   servicios: "services",
@@ -40,6 +42,7 @@ export const SECTION_ROUTE_MAP: Record<string, SectionKey> = {
 /** Preferred landing sections, in order; `perfil-agente` is never gated. */
 const LANDING_ORDER = [
   "calendario",
+  "tareas",
   "clientes",
   "mensajes",
   "propiedades",

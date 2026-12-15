@@ -45,8 +45,9 @@ describe("section visibility", () => {
 
   it("picks the first visible landing section", () => {
     assert.equal(firstVisibleSection(DEFAULT_SECTION_VISIBILITY), "calendario");
-    const noCrm = resolveSectionVisibility({ calendar: false, clients: false, messages: false }, {});
+    const noCrm = resolveSectionVisibility({ calendar: false, tasks: false, clients: false, messages: false }, {});
     assert.equal(firstVisibleSection(noCrm), "propiedades");
+    assert.equal(firstVisibleSection(resolveSectionVisibility({ calendar: false }, {})), "tareas");
     assert.equal(isSectionRouteVisible("perfil-agente", noCrm), true);
     assert.equal(isSectionRouteVisible("clientes", noCrm), false);
   });

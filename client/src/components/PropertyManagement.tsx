@@ -17,6 +17,7 @@ import {
   type IncidentUpdate,
 } from "@shared/schema";
 import { PropertyDocumentsPanel } from "@/components/PropertyDocumentsPanel";
+import { RelatedTasks } from "@/components/tasks/TaskUi";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -210,7 +211,7 @@ export function PropertyManagement({ property, onBack, onEdit }: PropertyManagem
     guarantee: 0,
   });
 
-  const { clientsUrl, ready: visibilityReady } = useSectionVisibility();
+  const { clientsUrl, ready: visibilityReady, isVisible } = useSectionVisibility();
 
   const [communicationDialogOpen, setCommunicationDialogOpen] = useState(false);
 
@@ -706,6 +707,9 @@ export function PropertyManagement({ property, onBack, onEdit }: PropertyManagem
           <TabsTrigger value="incidencias" data-testid="tab-incidencias">{t("propertyManagement.tab.incidents")}</TabsTrigger>
           <TabsTrigger value="comunicaciones" data-testid="tab-comunicaciones">{t("propertyManagement.tab.communications")}</TabsTrigger>
           <TabsTrigger value="historial" data-testid="tab-historial">{t("propertyManagement.tab.history")}</TabsTrigger>
+          {isVisible("tasks") && (
+            <TabsTrigger value="tareas" data-testid="tab-tareas">{t("tasks.title")}</TabsTrigger>
+          )}
         </TabsList>
 
         {/* Tab 1: Resumen */}
@@ -1278,6 +1282,15 @@ export function PropertyManagement({ property, onBack, onEdit }: PropertyManagem
             </div>
           )}
         </TabsContent>
+        {isVisible("tasks") && user?.id && (
+          <TabsContent value="tareas" className="space-y-4">
+            <RelatedTasks
+              agentId={user.id}
+              agentName={`${user.name || ""} ${user.surname || ""}`.trim() || user.email}
+              propertyUuid={property.uuid}
+            />
+          </TabsContent>
+        )}
       </Tabs>
       {/* Contract Dialog */}
       <Dialog open={contractDialogOpen} onOpenChange={setContractDialogOpen}>

@@ -783,6 +783,30 @@ export const insertAgentEventSchema = createInsertSchema(agentEvents).omit({
 export type AgentEvent = typeof agentEvents.$inferSelect;
 export type InsertAgentEvent = z.infer<typeof insertAgentEventSchema>;
 
+export const agentTasks = pgTable("agent_tasks", {
+  id: serial("id").primaryKey(),
+  agentId: integer("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
+  agencyId: integer("agency_id").references(() => agencies.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  notes: text("notes"),
+  dueDate: text("due_date").notNull(),
+  dueTime: text("due_time").notNull(),
+  status: text("status").default("todo").notNull(),
+  priority: text("priority"),
+  clientId: integer("client_id").references(() => clients.id, { onDelete: "set null" }),
+  propertyUuid: uuid("property_uuid").references(() => properties.uuid, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  completedAt: timestamp("completed_at"),
+}, (table) => ({
+  agentDeadlineIdx: index("agent_tasks_agent_deadline_idx").on(table.agentId, table.dueDate, table.dueTime),
+  agentStatusIdx: index("agent_tasks_agent_status_idx").on(table.agentId, table.status),
+  agentClientIdx: index("agent_tasks_agent_client_idx").on(table.agentId, table.clientId),
+  agentPropertyIdx: index("agent_tasks_agent_property_idx").on(table.agentId, table.propertyUuid),
+}));
+
+export type AgentTask = typeof agentTasks.$inferSelect;
+
 // Fraud reports table
 export const fraudReports = pgTable("fraud_reports", {
   id: serial("id").primaryKey(),

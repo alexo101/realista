@@ -214,12 +214,14 @@ export function AgentEventForm({ agentId, event, onSubmit, onCancel, isLoading, 
                       {t("calendar.form.follow_up")}
                     </FormLabel>
                   </div>
-                  <div className="flex items-center space-x-2">
-                    <RadioGroupItem value={TASK_EVENT_TYPE} id="tarea" data-testid="radio-event-type-task" />
-                    <FormLabel htmlFor="tarea" className="font-normal cursor-pointer">
-                      {t("calendar.form.task")}
-                    </FormLabel>
-                  </div>
+                  {event?.eventType === TASK_EVENT_TYPE && (
+                    <div className="flex items-center space-x-2">
+                      <RadioGroupItem value={TASK_EVENT_TYPE} id="tarea" data-testid="radio-event-type-task" />
+                      <FormLabel htmlFor="tarea" className="font-normal cursor-pointer">
+                        {t("calendar.form.task")}
+                      </FormLabel>
+                    </div>
+                  )}
                 </RadioGroup>
               </FormControl>
               <FormMessage />

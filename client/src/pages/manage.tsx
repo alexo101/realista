@@ -19,7 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Building2, Users, Star, UserCircle, Building, MessageSquare, Plus, Calendar, ChevronLeft, ChevronRight, Mail, Phone, Pencil, Trash2, List, LayoutGrid, Eye, Send, Network, LogIn, Search, X, Clock, KeyRound, CalendarDays, Briefcase, Rocket, Sparkles, Zap, Flame, Wifi, Shield } from "lucide-react";
+import { Building2, Users, Star, UserCircle, Building, MessageSquare, Plus, Calendar, ChevronLeft, ChevronRight, Mail, Phone, Pencil, Trash2, List, LayoutGrid, Eye, Send, Network, LogIn, Search, X, Clock, KeyRound, CalendarDays, Briefcase, Rocket, Sparkles, Zap, Flame, Wifi, Shield, ListTodo } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { useAutosave } from "@/hooks/use-autosave";
@@ -41,6 +41,7 @@ import { SavedIndicator } from "@/components/SavedIndicator";
 import { ConversationalMessages } from "@/components/ConversationalMessages";
 import { ReviewManagement } from "@/components/ReviewManagement";
 import { AgentCalendar } from "@/pages/agent-calendar";
+import { AgentTasks } from "@/pages/agent-tasks";
 import { TeamManagement } from "@/components/TeamManagement";
 import { ControlJornada } from "@/components/ControlJornada";
 import { ControlAusencias } from "@/components/ControlAusencias";
@@ -85,7 +86,8 @@ import type { FeatureTourCardId } from "@shared/feature-tour";
 
 // Valid dashboard sections
 const VALID_SECTIONS = [
-  'calendario', 
+  'calendario',
+  'tareas',
   'perfil-agente', 
   'perfil-agencia', 
   'propiedades',
@@ -1149,6 +1151,26 @@ export default function ManagePage() {
                 </SidebarMenuItem>
               )}
 
+              {sectionVisibility.isRouteVisible("tareas") && (
+                <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
+                  <SidebarMenuButton
+                    isActive={currentSection === "tareas"}
+                    data-testid="sidebar-tareas"
+                    onClick={() => navigate(`/gestionar/${user?.agentUuid}/tareas`)}
+                    className="relative group"
+                    title={sidebarCollapsed ? t("nav.tasks") : ""}
+                  >
+                    <ListTodo className="h-4 w-4 flex-shrink-0" />
+                    {!sidebarCollapsed && <span>{t("nav.tasks")}</span>}
+                    {sidebarCollapsed && (
+                      <div className="absolute left-full ml-2 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none whitespace-nowrap">
+                        {t("nav.tasks")}
+                      </div>
+                    )}
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
+
               {sectionVisibility.isRouteVisible("clientes") && (
                 <SidebarMenuItem className={sidebarCollapsed ? "ml-0" : "ml-6"}>
                   <SidebarMenuButton
@@ -1473,6 +1495,15 @@ export default function ManagePage() {
           {currentSection === "calendario" && user?.id && (
             <div data-tour="section-calendario" className="w-full min-w-0">
               <AgentCalendar agentId={user.id} />
+            </div>
+          )}
+
+          {currentSection === "tareas" && user?.id && (
+            <div data-testid="section-tareas" className="w-full min-w-0">
+              <AgentTasks
+                agentId={user.id}
+                agentName={`${user.name || ""} ${user.surname || ""}`.trim() || user.email}
+              />
             </div>
           )}
 

@@ -7,6 +7,7 @@ import {
   CalendarDays,
   Clock,
   Eye,
+  ListTodo,
   MessageSquare,
   Star,
   UserCircle,
@@ -56,6 +57,7 @@ type Target = { type: "agency" | "agent"; id: number };
 
 const SECTION_ICONS: Record<SectionKey, LucideIcon> = {
   calendar: Calendar,
+  tasks: ListTodo,
   clients: UserCircle,
   clientSharing: Users,
   messages: MessageSquare,

@@ -183,6 +183,13 @@
       "when": 1797336369000,
       "tag": "0025_property_operational_inventory",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797422769000,
+      "tag": "0026_agent_tasks",
+      "breakpoints": true
     }
   ]
 }

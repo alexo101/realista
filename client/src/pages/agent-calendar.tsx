@@ -21,9 +21,10 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ChevronLeft, ChevronRight, ChevronDown, MapPin, Plus, Pencil, Trash2, User, List, LayoutGrid } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronDown, MapPin, Plus, Pencil, Trash2, User, List, LayoutGrid, ListTodo } from "lucide-react";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AgentEventForm } from "@/components/AgentEventForm";
+import { TaskDetailDialog, TaskFormDialog, TaskIndicators, formatTaskDeadline, invalidateAgentTaskViews, taskStatusLabel, type TaskRecord } from "@/components/tasks/TaskUi";
 import { EventStatusBadge } from "@/components/EventStatusBadge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -33,6 +34,7 @@ import { cn } from "@/lib/utils";
 import { type AgentEvent } from "@shared/schema";
 import { CALENDAR_TYPE_FILTERS, PROPERTY_COMMUNICATION_FILTER, PROPERTY_COMMUNICATION_TYPES, TASK_EVENT_TYPE } from "@shared/calendar-events";
 import { useLanguage } from "@/contexts/language-context";
+import { useSectionVisibility } from "@/hooks/use-section-visibility";
 
 interface AgentCalendarProps {
   agentId: number;
@@ -51,9 +53,14 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
   const [defaultEventDate, setDefaultEventDate] = useState<string | undefined>();
   const [eventToDelete, setEventToDelete] = useState<AgentEvent | null>(null);
   const [selectedEventTypes, setSelectedEventTypes] = useState<string[]>([]);
+  const [showTaskForm, setShowTaskForm] = useState(false);
+  const [taskDefaultDate, setTaskDefaultDate] = useState<string | undefined>();
+  const [selectedTask, setSelectedTask] = useState<TaskRecord | null>(null);
+  const [taskToDelete, setTaskToDelete] = useState<TaskRecord | null>(null);
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { language, t } = useLanguage();
+  const tasksVisible = useSectionVisibility().isVisible("tasks");
   const dateLocale = language === "en" ? enUS : language === "fr" ? fr : language === "it" ? it : es;
   const weekdayLabels = [
     t("calendar.week_mon"),
@@ -97,11 +104,14 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
   const useAllEvents = displayMode === "list" && viewMode === "all";
 
   // Fetch agent events
-  const { data: eventsResponse = { events: [], total: 0 }, isLoading } = useQuery({
+  const { data: calendarResponse = { items: [], total: 0 }, isLoading } = useQuery<{
+    items: Array<{ kind: "event"; event: AgentEvent } | { kind: "task"; task: TaskRecord }>;
+    total: number;
+  }>({
     queryKey: [
       "/api/agents",
       agentId,
-      "events",
+      "calendar-items",
       displayMode,
       useAllEvents ? "all" : startDate,
       useAllEvents ? currentPage : endDate,
@@ -111,26 +121,22 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
       const typeQuery = selectedEventTypes.length
         ? `&eventTypes=${encodeURIComponent(selectedEventTypes.join(","))}`
         : "";
-      if (useAllEvents) {
-        const response = await fetch(`/api/agents/${agentId}/events/all?page=${currentPage}&limit=${eventsPerPage}${typeQuery}`);
-        if (!response.ok) throw new Error("Failed to fetch events");
-        return response.json();
-      } else {
-        const response = await fetch(`/api/agents/${agentId}/events?startDate=${startDate}&endDate=${endDate}${typeQuery}`);
-        if (!response.ok) throw new Error("Failed to fetch events");
-        const events = await response.json();
-        return { events, total: events.length };
-      }
+      const url = useAllEvents
+        ? `/api/agents/${agentId}/calendar-items?page=${currentPage}&limit=${eventsPerPage}${typeQuery}`
+        : `/api/agents/${agentId}/calendar-items?startDate=${startDate}&endDate=${endDate}${typeQuery}`;
+      const response = await fetch(url);
+      if (!response.ok) throw new Error("Failed to fetch calendar items");
+      return response.json();
     },
   });
 
-  const events = eventsResponse.events || [];
-  const totalEvents = eventsResponse.total || 0;
+  const calendarItems = calendarResponse.items || [];
+  const totalEvents = calendarResponse.total || 0;
   const totalPages = Math.ceil(totalEvents / eventsPerPage);
 
   // Fetch the agent's agency so event properties use the same complete
   // property source as the event form, including inactive and draft properties.
-  const { data: agent } = useQuery<{ agencyId?: number | null }>({
+  const { data: agent } = useQuery<{ agencyId?: number | null; name?: string | null; surname?: string | null }>({
     queryKey: ["/api/agents", agentId],
     queryFn: async () => {
       const response = await fetch(`/api/agents/${agentId}`);
@@ -161,18 +167,22 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
   });
 
   const eventsByDate = useMemo(() => {
-    const map = new Map<string, AgentEvent[]>();
-    for (const event of events as AgentEvent[]) {
-      const key = event.eventDate;
+    const map = new Map<string, Array<{ kind: "event"; event: AgentEvent } | { kind: "task"; task: TaskRecord }>>();
+    for (const item of calendarItems) {
+      const key = item.kind === "event" ? item.event.eventDate : item.task.dueDate;
       const list = map.get(key) ?? [];
-      list.push(event);
+      list.push(item);
       map.set(key, list);
     }
     map.forEach((list) => {
-      list.sort((a, b) => a.eventTime.localeCompare(b.eventTime));
+      list.sort((a, b) => {
+        const aTime = a.kind === "event" ? a.event.eventTime : a.task.dueTime;
+        const bTime = b.kind === "event" ? b.event.eventTime : b.task.dueTime;
+        return aTime.localeCompare(bTime);
+      });
     });
     return map;
-  }, [events]);
+  }, [calendarItems]);
 
   const calendarDays = useMemo(
     () => eachDayOfInterval({ start: calendarGridStart, end: calendarGridEnd }),
@@ -189,7 +199,7 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
         predicate: (query) =>
           query.queryKey[0] === "/api/agents" &&
           query.queryKey[1] === agentId &&
-          query.queryKey[2] === "events",
+          (query.queryKey[2] === "events" || query.queryKey[2] === "calendar-items"),
       });
       setShowEventForm(false);
       setDefaultEventDate(undefined);
@@ -217,7 +227,7 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
         predicate: (query) =>
           query.queryKey[0] === "/api/agents" &&
           query.queryKey[1] === agentId &&
-          query.queryKey[2] === "events",
+          (query.queryKey[2] === "events" || query.queryKey[2] === "calendar-items"),
       });
       setSelectedEvent(null);
       setShowEventForm(false);
@@ -246,7 +256,7 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
         predicate: (query) =>
           query.queryKey[0] === "/api/agents" &&
           query.queryKey[1] === agentId &&
-          query.queryKey[2] === "events",
+          (query.queryKey[2] === "events" || query.queryKey[2] === "calendar-items"),
       });
       setEventToDelete(null);
       toast({
@@ -262,6 +272,21 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
       });
     },
   });
+
+  const deleteTaskMutation = useMutation({
+    mutationFn: async (taskId: number) => apiRequest("DELETE", `/api/agent-tasks/${taskId}`),
+    onSuccess: () => {
+      invalidateAgentTaskViews(queryClient, agentId);
+      setTaskToDelete(null);
+      setSelectedTask(null);
+      toast({ title: t("tasks.deleted") });
+    },
+    onError: (error: Error) => {
+      toast({ title: t("tasks.delete_error"), description: error.message, variant: "destructive" });
+    },
+  });
+
+  const agentName = `${agent?.name || ""} ${agent?.surname || ""}`.trim();
 
   const navigateDate = (direction: "prev" | "next") => {
     if (displayMode === "calendar") {
@@ -436,6 +461,17 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
             <Plus className="h-4 w-4" />
             {t("calendar.new_event")}
           </Button>
+          {tasksVisible && (
+            <Button
+              variant="outline"
+              onClick={() => { setTaskDefaultDate(undefined); setShowTaskForm(true); }}
+              className="flex items-center gap-2"
+              data-testid="button-calendar-new-task"
+            >
+              <ListTodo className="h-4 w-4" />
+              {t("tasks.new")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -451,6 +487,16 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
           <Plus className="h-4 w-4" />
           {t("calendar.new_event")}
         </Button>
+        {tasksVisible && (
+          <Button
+            variant="outline"
+            onClick={() => { setTaskDefaultDate(undefined); setShowTaskForm(true); }}
+            className="w-full flex items-center justify-center gap-2"
+          >
+            <ListTodo className="h-4 w-4" />
+            {t("tasks.new")}
+          </Button>
+        )}
       </div>
 
       {displayMode === "list" ? (
@@ -501,18 +547,52 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
           <div className="space-y-4" data-tour="calendario-events">
             {/* Mobile Card View */}
             <div className="md:hidden space-y-4">
-              {events.length === 0 ? (
+              {calendarItems.length === 0 ? (
                 <Card>
                   <CardContent className="py-8 text-center text-muted-foreground">
                     {t("calendar.no_events")}
                   </CardContent>
                 </Card>
               ) : (
-                events.map((event: AgentEvent) => {
+                calendarItems.map((item) => {
+                  if (item.kind === "task") {
+                    const task = item.task;
+                    const property = properties.find((p: any) => p.uuid === task.propertyUuid);
+                    const client = clients.find((c: any) => c.id === task.clientId);
+                    return (
+                      <Card key={`task-${task.id}`}>
+                        <CardContent className="p-4">
+                          <div className="mb-2 flex items-start justify-between gap-2">
+                            <div>
+                              <div className="text-lg font-semibold">{formatTaskDeadline(task.dueDate, task.dueTime)}</div>
+                              <div className="font-medium">{task.name}</div>
+                            </div>
+                            <Badge variant="outline" className="inline-flex items-center gap-1">
+                              <ListTodo className="h-3 w-3" aria-hidden="true" />
+                              {t("tasks.title")}
+                            </Badge>
+                          </div>
+                          <div className="mb-2 text-sm">{taskStatusLabel(task.status, t)}</div>
+                          <TaskIndicators task={task} />
+                          {property && <div className="mt-2 text-sm">{property.address}</div>}
+                          {client && <div className="text-sm">{client.name} {client.surname || ""}</div>}
+                          <div className="mt-3 flex justify-end gap-2 border-t pt-2">
+                            <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => setSelectedTask(task)} title={t("tasks.edit")} aria-label={t("tasks.edit")}>
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                            <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => setTaskToDelete(task)} title={t("tasks.delete")} aria-label={t("tasks.delete")}>
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    );
+                  }
+                  const event = item.event;
                   const property = properties.find((p: any) => p.uuid === event.propertyUuid);
                   const client = clients.find((c: any) => c.id === event.clientId);
                   return (
-                    <Card key={event.id}>
+                    <Card key={`event-${event.id}`}>
                       <CardContent className="p-4">
                         <div className="flex items-start justify-between mb-3">
                           <div>
@@ -619,18 +699,52 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
                       </tr>
                     </thead>
                     <tbody>
-                      {events.length === 0 ? (
+                      {calendarItems.length === 0 ? (
                         <tr>
                           <td colSpan={6} className="p-8 text-center text-muted-foreground">
                             {t("calendar.no_events")}
                           </td>
                         </tr>
                       ) : (
-                        events.map((event: AgentEvent) => {
+                        calendarItems.map((item) => {
+                          if (item.kind === "task") {
+                            const task = item.task;
+                            const property = properties.find((p: any) => p.uuid === task.propertyUuid);
+                            const client = clients.find((c: any) => c.id === task.clientId);
+                            return (
+                              <tr key={`task-${task.id}`} className="border-b hover:bg-gray-50">
+                                <td className="p-2">{formatTaskDeadline(task.dueDate, task.dueTime)}</td>
+                                <td className="p-2">
+                                  <div className="font-medium">{task.name}</div>
+                                  <Badge variant="outline" className="mt-1 inline-flex items-center gap-1">
+                                    <ListTodo className="h-3 w-3" aria-hidden="true" />
+                                    {t("tasks.title")}
+                                  </Badge>
+                                </td>
+                                <td className="p-2 text-sm">{property ? property.address : t("tasks.no_property")}</td>
+                                <td className="p-2 text-sm">{client ? `${client.name || ""} ${client.surname || ""}`.trim() : t("tasks.no_client")}</td>
+                                <td className="p-2">
+                                  <div>{taskStatusLabel(task.status, t)}</div>
+                                  <TaskIndicators task={task} />
+                                </td>
+                                <td className="p-2">
+                                  <div className="flex gap-2">
+                                    <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => setSelectedTask(task)} title={t("tasks.edit")} aria-label={t("tasks.edit")}>
+                                      <Pencil className="h-4 w-4" />
+                                    </Button>
+                                    <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => setTaskToDelete(task)} title={t("tasks.delete")} aria-label={t("tasks.delete")}>
+                                      <Trash2 className="h-4 w-4" />
+                                    </Button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          }
+                          const event = item.event;
                           const property = properties.find((p: any) => p.uuid === event.propertyUuid);
                           const client = clients.find((c: any) => c.id === event.clientId);
                           return (
-                            <tr key={event.id} className="border-b hover:bg-gray-50">
+                            <tr key={`event-${event.id}`} className="border-b hover:bg-gray-50">
                               <td className="p-2">
                                 <div className="flex flex-col">
                                   <span className="font-medium">
@@ -815,21 +929,35 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
                         </div>
 
                         <div className="hidden md:flex flex-col gap-0.5">
-                          {visibleEvents.map((event) => (
+                          {visibleEvents.map((item) => item.kind === "task" ? (
                             <button
-                              key={event.id}
+                              key={`task-${item.task.id}`}
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                openEditEvent(event);
+                                setSelectedTask(item.task);
+                              }}
+                              className="flex w-full items-center gap-1 truncate rounded border border-dashed px-1 py-0.5 text-left text-[10px] leading-tight font-medium hover:bg-accent"
+                              title={`${item.task.dueTime} · ${t("tasks.title")} · ${item.task.name}`}
+                            >
+                              <ListTodo className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span className="truncate">{item.task.dueTime} {item.task.name}</span>
+                            </button>
+                          ) : (
+                            <button
+                              key={`event-${item.event.id}`}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openEditEvent(item.event);
                               }}
                               className={cn(
                                 "block w-full truncate rounded px-1 py-0.5 text-left text-[10px] leading-tight font-medium cursor-pointer hover:opacity-80",
-                                getEventTypeColor(event.eventType)
+                                getEventTypeColor(item.event.eventType)
                               )}
-                              title={`${formatEventTime(event.eventTime)} · ${getEventTypeLabel(event.eventType)}`}
+                              title={`${formatEventTime(item.event.eventTime)} · ${getEventTypeLabel(item.event.eventType)}`}
                             >
-                              {formatEventTime(event.eventTime)} {getEventTypeLabel(event.eventType)}
+                              {formatEventTime(item.event.eventTime)} {getEventTypeLabel(item.event.eventType)}
                             </button>
                           ))}
                           {hiddenCount > 0 && (
@@ -841,17 +969,19 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
 
                         {/* Mobile: colored dots for event types */}
                         <div className="md:hidden flex flex-wrap gap-0.5 mt-0.5">
-                          {dayEvents.slice(0, 4).map((event) => (
+                          {dayEvents.slice(0, 4).map((item) => (
                             <span
-                              key={event.id}
+                              key={item.kind === "task" ? `task-${item.task.id}` : `event-${item.event.id}`}
                               className={cn(
                                 "h-1.5 w-1.5 rounded-full",
-                                event.eventType === "Visita" && "bg-blue-500",
-                                event.eventType === "Llamada" && "bg-green-500",
-                                event.eventType === "Seguimiento" && "bg-orange-500",
-                                event.eventType === TASK_EVENT_TYPE && "bg-purple-500",
-                                event.eventType !== "Visita" && event.eventType !== "Llamada" && event.eventType !== "Seguimiento" && event.eventType !== TASK_EVENT_TYPE && "bg-gray-400"
+                                item.kind === "task" && "bg-foreground",
+                                item.kind === "event" && item.event.eventType === "Visita" && "bg-blue-500",
+                                item.kind === "event" && item.event.eventType === "Llamada" && "bg-green-500",
+                                item.kind === "event" && item.event.eventType === "Seguimiento" && "bg-orange-500",
+                                item.kind === "event" && item.event.eventType === TASK_EVENT_TYPE && "bg-purple-500",
+                                item.kind === "event" && item.event.eventType !== "Visita" && item.event.eventType !== "Llamada" && item.event.eventType !== "Seguimiento" && item.event.eventType !== TASK_EVENT_TYPE && "bg-gray-400"
                               )}
+                              aria-label={item.kind === "task" ? t("tasks.title") : getEventTypeLabel(item.event.eventType)}
                             />
                           ))}
                         </div>
@@ -877,6 +1007,10 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-sm bg-purple-100 border border-purple-300" />
                   {t("calendar.task")}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <ListTodo className="h-3 w-3" aria-hidden="true" />
+                  {t("tasks.title")}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-sm bg-gray-100 border border-gray-300" />
@@ -925,6 +1059,44 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
           />
         </DialogContent>
       </Dialog>
+
+      <TaskFormDialog
+        open={showTaskForm}
+        onOpenChange={(open) => {
+          setShowTaskForm(open);
+          if (!open) setTaskDefaultDate(undefined);
+        }}
+        agentId={agentId}
+        defaultDate={taskDefaultDate}
+      />
+      <TaskDetailDialog
+        task={selectedTask}
+        agentId={agentId}
+        agentName={agentName}
+        onClose={() => setSelectedTask(null)}
+        onChange={(next) => setSelectedTask(next)}
+      />
+      <AlertDialog open={!!taskToDelete} onOpenChange={() => setTaskToDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("tasks.confirm_delete")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {taskToDelete?.name}
+              <br />
+              {t("tasks.confirm_delete_description")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("tasks.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => taskToDelete && deleteTaskMutation.mutate(taskToDelete.id)}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              {t("tasks.delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Delete Event Confirmation Dialog */}
       <AlertDialog open={!!eventToDelete} onOpenChange={() => setEventToDelete(null)}>
