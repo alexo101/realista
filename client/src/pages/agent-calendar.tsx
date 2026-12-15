@@ -21,8 +21,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { ChevronLeft, ChevronRight, ChevronDown, MapPin, Plus, Pencil, Trash2, User, List, CalendarDays } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronDown, MapPin, Plus, Pencil, Trash2, User, List, LayoutGrid } from "lucide-react";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AgentEventForm } from "@/components/AgentEventForm";
 import { EventStatusBadge } from "@/components/EventStatusBadge";
@@ -393,36 +392,28 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
   );
 
   const displayModeToggle = (
-    <ToggleGroup
-      type="single"
-      value={displayMode}
-      onValueChange={(value) => {
-        if (value === "list" || value === "calendar") {
-          setDisplayMode(value);
-        }
-      }}
-      variant="outline"
-      size="sm"
-      className="justify-start"
-      data-tour="calendario-view"
-    >
-      <ToggleGroupItem
-        value="list"
-        aria-label={t("calendar.list_view_aria")}
-        title={t("calendar.list_view")}
-        className="h-8 w-8 p-0 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/90 data-[state=on]:hover:text-primary-foreground"
-      >
-        <List className="h-4 w-4" />
-      </ToggleGroupItem>
-      <ToggleGroupItem
-        value="calendar"
+    <div className="flex items-center rounded-md border p-0.5" data-tour="calendario-view">
+      <Button
+        variant={displayMode === "calendar" ? "default" : "ghost"}
+        size="icon"
+        onClick={() => setDisplayMode("calendar")}
+        className="h-8 w-8"
         aria-label={t("calendar.calendar_view_aria")}
         title={t("calendar.calendar_view")}
-        className="h-8 w-8 p-0 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/90 data-[state=on]:hover:text-primary-foreground"
       >
-        <CalendarDays className="h-4 w-4" />
-      </ToggleGroupItem>
-    </ToggleGroup>
+        <LayoutGrid className="h-4 w-4" />
+      </Button>
+      <Button
+        variant={displayMode === "list" ? "default" : "ghost"}
+        size="icon"
+        onClick={() => setDisplayMode("list")}
+        className="h-8 w-8"
+        aria-label={t("calendar.list_view_aria")}
+        title={t("calendar.list_view")}
+      >
+        <List className="h-4 w-4" />
+      </Button>
+    </div>
   );
 
   return (
