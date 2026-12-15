@@ -49,7 +49,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Heart, MessageCircle, User, Home, Mail, Phone, Star, MapPin, Calendar as CalendarIcon, ChevronLeft, ChevronRight, Camera, Upload, Minus, Plus, CalendarDays, CheckCircle, Building2, Bookmark, Search, Edit2, Trash2, Share2, Copy, Eye, Settings } from "lucide-react";
+import { Heart, MessageCircle, User, Home, Mail, Phone, Star, MapPin, Calendar as CalendarIcon, ChevronLeft, ChevronRight, Camera, Upload, Minus, Plus, CalendarDays, CheckCircle, Building2, Bookmark, Search, Edit2, Trash2, Share2, Copy, Eye } from "lucide-react";
 import { SiWhatsapp } from "react-icons/si";
 import {
   DropdownMenu,
@@ -1747,17 +1747,6 @@ export default function ClientProfile() {
                 </SidebarMenuButton>
               </SidebarMenuItem>
 
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  onClick={() => navigate("/preferencias")}
-                  isActive={false}
-                  className={`w-full justify-start ${sidebarCollapsed ? 'justify-center' : ''}`}
-                  data-testid="sidebar-preferences"
-                >
-                  <Settings className="h-4 w-4" />
-                  {!sidebarCollapsed && <span>{t("nav.preferences")}</span>}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
             </SidebarMenu>
           </SidebarContent>
         </Sidebar>
