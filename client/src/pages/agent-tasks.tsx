@@ -46,8 +46,6 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
   const [priority, setPriority] = useState<string>(ANY);
   const [dueFrom, setDueFrom] = useState("");
   const [dueTo, setDueTo] = useState("");
-  const [clientId, setClientId] = useState(ANY);
-  const [propertyUuid, setPropertyUuid] = useState(ANY);
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<TaskRecord | null>(null);
@@ -89,8 +87,6 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
     priority,
     dueFrom,
     dueTo,
-    clientId,
-    propertyUuid,
     page,
     view,
   };
@@ -103,8 +99,6 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
       else if (priority !== ANY) params.set("priority", priority);
       if (dueFrom) params.set("dueFrom", dueFrom);
       if (dueTo) params.set("dueTo", dueTo);
-      if (clientId !== ANY) params.set("clientId", clientId);
-      if (propertyUuid !== ANY) params.set("propertyUuid", propertyUuid);
       const loadPage = async (pageNumber: number, limit: number) => {
         params.set("page", String(pageNumber));
         params.set("limit", String(limit));
@@ -153,10 +147,9 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
     setPriority(ANY);
     setDueFrom("");
     setDueTo("");
-    setClientId(ANY);
-    setPropertyUuid(ANY);
     setPage(1);
   };
+  const hasAdvancedFilters = status !== ANY || priority !== ANY || dueFrom !== "" || dueTo !== "";
 
   return (
     <div className="w-full min-w-0 space-y-4 md:space-y-6">
@@ -200,15 +193,16 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
           </Select>
           <button type="button" aria-expanded={expanded} className="flex items-center gap-1.5 py-2 hover:text-foreground aria-expanded:text-foreground" onClick={() => setExpanded(!expanded)}>
             <SlidersHorizontal size={14}/>{t("tasks.filters")}
-            {([status, priority, clientId, propertyUuid].some(v => v !== ANY) || dueFrom || dueTo) && <span className="h-2 w-2 rounded-full bg-primary"/>}
+            {hasAdvancedFilters && <span className="h-2 w-2 rounded-full bg-primary"/>}
           </button>
+          {(hasAdvancedFilters || quick !== "all") && <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={clearFilters}>{t("tasks.filters.clear")}</Button>}
         </div>
       </div>
-      {expanded && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {expanded && <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <div>
-          <Label htmlFor="task-filter-status">{t("tasks.filters.status")}</Label>
+          <Label className="text-xs" htmlFor="task-filter-status">{t("tasks.filters.status")}</Label>
           <Select value={status} onValueChange={(value) => { setStatus(value); setPage(1); }}>
-            <SelectTrigger id="task-filter-status"><SelectValue /></SelectTrigger>
+            <SelectTrigger id="task-filter-status" className="h-9 px-2 text-xs sm:text-sm"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value={ANY}>{t("tasks.filters.any")}</SelectItem>
               {TASK_STATUSES.map((option) => <SelectItem key={option} value={option}>{taskStatusLabel(option, t)}</SelectItem>)}
@@ -216,9 +210,9 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
           </Select>
         </div>
         <div>
-          <Label htmlFor="task-filter-priority">{t("tasks.filters.priority")}</Label>
+          <Label className="text-xs" htmlFor="task-filter-priority">{t("tasks.filters.priority")}</Label>
           <Select value={priority} onValueChange={(value) => { setPriority(value); setPage(1); }}>
-            <SelectTrigger id="task-filter-priority"><SelectValue /></SelectTrigger>
+            <SelectTrigger id="task-filter-priority" className="h-9 px-2 text-xs sm:text-sm"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value={ANY}>{t("tasks.filters.any")}</SelectItem>
               <SelectItem value={NONE}>{t("tasks.no_priority")}</SelectItem>
@@ -227,35 +221,12 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
           </Select>
         </div>
         <div>
-          <Label htmlFor="task-filter-client">{t("tasks.filters.client")}</Label>
-          <Select value={clientId} onValueChange={(value) => { setClientId(value); setPage(1); }}>
-            <SelectTrigger id="task-filter-client"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ANY}>{t("tasks.filters.any")}</SelectItem>
-              {clients.map((client) => <SelectItem key={client.id} value={String(client.id)}>{clientLabel(client, t("tasks.column.client"))}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          <Label className="text-xs" htmlFor="task-due-from">{t("tasks.filters.due_from")}</Label>
+          <Input className="h-9 min-w-0 px-2 text-xs sm:text-sm" id="task-due-from" type="date" value={dueFrom} onChange={(event) => { setDueFrom(event.target.value); setPage(1); }} />
         </div>
         <div>
-          <Label htmlFor="task-filter-property">{t("tasks.filters.property")}</Label>
-          <Select value={propertyUuid} onValueChange={(value) => { setPropertyUuid(value); setPage(1); }}>
-            <SelectTrigger id="task-filter-property"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ANY}>{t("tasks.filters.any")}</SelectItem>
-              {properties.map((property) => <SelectItem key={property.uuid} value={property.uuid}>{propertyLabel(property, t("tasks.column.property"))}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </div>
-        <div>
-          <Label htmlFor="task-due-from">{t("tasks.filters.due_from")}</Label>
-          <Input id="task-due-from" type="date" value={dueFrom} onChange={(event) => { setDueFrom(event.target.value); setPage(1); }} />
-        </div>
-        <div>
-          <Label htmlFor="task-due-to">{t("tasks.filters.due_to")}</Label>
-          <Input id="task-due-to" type="date" value={dueTo} onChange={(event) => { setDueTo(event.target.value); setPage(1); }} />
-        </div>
-        <div className="flex items-end">
-          <Button type="button" variant="outline" onClick={clearFilters}>{t("tasks.filters.clear")}</Button>
+          <Label className="text-xs" htmlFor="task-due-to">{t("tasks.filters.due_to")}</Label>
+          <Input className="h-9 min-w-0 px-2 text-xs sm:text-sm" id="task-due-to" type="date" value={dueTo} onChange={(event) => { setDueTo(event.target.value); setPage(1); }} />
         </div>
       </div>}
 
