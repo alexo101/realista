@@ -464,7 +464,7 @@ export function TaskFormDialog({
   const { t } = useLanguage();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
+      <DialogContent className="w-[calc(100%-2rem)] max-h-[90vh] max-w-2xl overflow-y-auto p-6 sm:p-7">
         <DialogHeader>
           <DialogTitle>{task ? t("tasks.edit_title") : t("tasks.create_title")}</DialogTitle>
         </DialogHeader>
@@ -538,7 +538,7 @@ export function TaskDetailDialog({
   return (
     <>
       <Dialog open={!!task} onOpenChange={(open) => { if (!open) onClose(); }}>
-        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
+        <DialogContent className="w-[calc(100%-2rem)] max-h-[90vh] max-w-2xl overflow-y-auto p-6 sm:p-7">
           <DialogHeader>
             <DialogTitle>{editing ? t("tasks.edit_title") : t("tasks.detail_title")}</DialogTitle>
           </DialogHeader>
