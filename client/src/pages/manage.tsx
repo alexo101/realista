@@ -427,6 +427,13 @@ export default function ManagePage() {
 
   const showClientOwners = sectionVisibility.agencyWideClients;
   const [clientOwnerFilter, setClientOwnerFilter] = useState<"all" | "mine">("all");
+  const clientOwnerCounts = useMemo(() => {
+    const list = (clients ?? []) as ClientWithOwner[];
+    return {
+      all: list.length,
+      mine: list.filter((client) => client.agentId === user?.id).length,
+    };
+  }, [clients, user?.id]);
   const displayedClients = useMemo<ClientWithOwner[]>(() => {
     const list = (clients ?? []) as ClientWithOwner[];
     return showClientOwners && clientOwnerFilter === "mine"
@@ -2957,50 +2964,29 @@ export default function ManagePage() {
                     </Button>
                   </div>
 
-                  {showClientOwners && (
-                    <div className="flex items-center border rounded-md" data-testid="client-owner-filter">
-                      <Button
-                        variant={clientOwnerFilter === 'all' ? 'default' : 'ghost'}
-                        size="sm"
-                        onClick={() => setClientOwnerFilter('all')}
-                        className="rounded-r-none"
-                        data-testid="button-clients-all-agency"
-                      >
-                        {t("manage.clients.filter_all_agency")}
-                      </Button>
-                      <Button
-                        variant={clientOwnerFilter === 'mine' ? 'default' : 'ghost'}
-                        size="sm"
-                        onClick={() => setClientOwnerFilter('mine')}
-                        className="rounded-l-none"
-                        data-testid="button-clients-mine"
-                      >
-                        {t("manage.clients.filter_mine")}
-                      </Button>
-                    </div>
-                  )}
-
                   {/* View toggle buttons */}
-                  <div className="flex items-center border rounded-md" data-tour="clientes-views">
+                  <div className="flex items-center rounded-md border p-0.5" data-tour="clientes-views">
                     <Button 
-                      variant={clientsView === 'list' ? 'default' : 'ghost'}
-                      size="sm"
+                      variant={clientsView === 'list' ? 'secondary' : 'ghost'}
+                      size="icon"
                       onClick={() => setClientsView('list')}
-                      className="rounded-r-none"
+                      className="h-8 w-8"
+                      aria-label={t("common.list")}
+                      title={t("common.list")}
                       data-testid="button-view-list"
                     >
-                      <List className="h-4 w-4 mr-1" />
-                      {t("common.list")}
+                      <List className="h-4 w-4" />
                     </Button>
                     <Button 
-                      variant={clientsView === 'kanban' ? 'default' : 'ghost'}
-                      size="sm"
+                      variant={clientsView === 'kanban' ? 'secondary' : 'ghost'}
+                      size="icon"
                       onClick={() => setClientsView('kanban')}
-                      className="rounded-l-none"
+                      className="h-8 w-8"
+                      aria-label={t("common.panel")}
+                      title={t("common.panel")}
                       data-testid="button-view-kanban"
                     >
-                      <LayoutGrid className="h-4 w-4 mr-1" />
-                      {t("common.panel")}
+                      <LayoutGrid className="h-4 w-4" />
                     </Button>
                   </div>
 
@@ -3019,49 +3005,58 @@ export default function ManagePage() {
               </div>
 
               {showClientOwners && (
-                <div className="md:hidden flex items-center border rounded-md w-full">
-                  <Button
-                    variant={clientOwnerFilter === 'all' ? 'default' : 'ghost'}
-                    size="sm"
-                    onClick={() => setClientOwnerFilter('all')}
-                    className="rounded-r-none flex-1"
-                    data-testid="button-clients-all-agency-mobile"
-                  >
-                    {t("manage.clients.filter_all_agency")}
-                  </Button>
-                  <Button
-                    variant={clientOwnerFilter === 'mine' ? 'default' : 'ghost'}
-                    size="sm"
-                    onClick={() => setClientOwnerFilter('mine')}
-                    className="rounded-l-none flex-1"
-                    data-testid="button-clients-mine-mobile"
-                  >
-                    {t("manage.clients.filter_mine")}
-                  </Button>
-                </div>
+                <Tabs
+                  value={clientOwnerFilter}
+                  onValueChange={(value) => {
+                    if (value === "all" || value === "mine") setClientOwnerFilter(value);
+                  }}
+                  className="w-full"
+                  data-testid="client-owner-filter"
+                >
+                  <TabsList className="h-auto w-full justify-start gap-5 rounded-none border-b bg-transparent p-0">
+                    <TabsTrigger
+                      value="all"
+                      className="h-auto rounded-none border-b-2 border-transparent px-0 pb-2 pt-1 text-sm font-normal text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none"
+                      data-testid="button-clients-all-agency"
+                    >
+                      {t("manage.clients.filter_all_agency")}
+                      <span className="ml-1.5 text-xs text-muted-foreground">{clientOwnerCounts.all}</span>
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value="mine"
+                      className="h-auto rounded-none border-b-2 border-transparent px-0 pb-2 pt-1 text-sm font-normal text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none"
+                      data-testid="button-clients-mine"
+                    >
+                      {t("manage.clients.filter_mine")}
+                      <span className="ml-1.5 text-xs text-muted-foreground">{clientOwnerCounts.mine}</span>
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
               )}
 
-              {/* Mobile view toggle - full width */}
-              <div className="md:hidden flex items-center border rounded-md w-full">
+              {/* Mobile view toggle */}
+              <div className="md:hidden flex items-center justify-end rounded-md border p-0.5 w-fit ml-auto">
                 <Button 
-                  variant={clientsView === 'list' ? 'default' : 'ghost'}
-                  size="sm"
+                  variant={clientsView === 'list' ? 'secondary' : 'ghost'}
+                  size="icon"
                   onClick={() => setClientsView('list')}
-                  className="rounded-r-none flex-1"
+                  className="h-8 w-8"
+                  aria-label={t("common.list")}
+                  title={t("common.list")}
                   data-testid="button-view-list-mobile"
                 >
-                  <List className="h-4 w-4 mr-1" />
-                  {t("common.list")}
+                  <List className="h-4 w-4" />
                 </Button>
                 <Button 
-                  variant={clientsView === 'kanban' ? 'default' : 'ghost'}
-                  size="sm"
+                  variant={clientsView === 'kanban' ? 'secondary' : 'ghost'}
+                  size="icon"
                   onClick={() => setClientsView('kanban')}
-                  className="rounded-l-none flex-1"
+                  className="h-8 w-8"
+                  aria-label={t("common.panel")}
+                  title={t("common.panel")}
                   data-testid="button-view-kanban-mobile"
                 >
-                  <LayoutGrid className="h-4 w-4 mr-1" />
-                  {t("common.panel")}
+                  <LayoutGrid className="h-4 w-4" />
                 </Button>
               </div>
 
