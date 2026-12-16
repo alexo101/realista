@@ -184,7 +184,7 @@ export function BuildingPropertyForm({
   };
 
   return (
-    <div className="space-y-8" data-testid="building-property-form">
+    <div className="space-y-8 px-4 sm:px-6" data-testid="building-property-form">
       <div>
         <h2 className="text-2xl font-bold">{t("propertyForm.building.title")}</h2>
         <p className="text-sm text-muted-foreground mt-1">{t("propertyForm.building.help")}</p>

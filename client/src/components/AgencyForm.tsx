@@ -239,7 +239,7 @@ export function AgencyForm({ agency, onSubmit, onCancel, isSubmitting }: AgencyF
   );
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6 mb-6 pt-6">
+    <form onSubmit={handleSubmit} className="space-y-6 mb-6 px-4 pt-6 sm:px-6">
           <div className="flex flex-col items-center mb-6 px-4 sm:px-0" data-tour="agencia-logo">
             <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-md bg-gray-100 mb-4 flex items-center justify-center overflow-hidden border-2 border-primary/20">
               {logoPreview ? (
@@ -453,7 +453,7 @@ export function AgencyForm({ agency, onSubmit, onCancel, isSubmitting }: AgencyF
                   }
                 />
               </Label>
-              <div className="space-y-3 mt-2">
+              <div className="space-y-3 mt-2 px-4 sm:px-6">
                 <div>
                   <div className="flex items-center gap-2 sm:gap-3">
                     <div className="w-10 h-10 flex-shrink-0 flex items-center justify-center bg-primary/10 rounded-full">
