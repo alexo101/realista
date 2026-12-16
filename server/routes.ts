@@ -4851,11 +4851,20 @@ Gracias!
         return res.status(404).json({ message: "Agent not found" });
       }
 
-      const { clientEmail, clientName } = req.body;
-
-      if (!clientEmail) {
-        return res.status(400).json({ message: "Email del cliente es requerido" });
+      const clientId = Number(req.body?.clientId);
+      if (!Number.isSafeInteger(clientId) || clientId <= 0) {
+        return res.status(400).json({ message: "Cliente no válido" });
       }
+      const client = await storage.getClient(clientId);
+      if (!client) return res.status(404).json({ message: "Cliente no encontrado" });
+      if (client.agentId !== agent.id) {
+        return res.status(403).json({ message: "El cliente no pertenece a este agente" });
+      }
+      const clientEmail = client.email?.trim();
+      if (!clientEmail) {
+        return res.status(400).json({ message: "El cliente no tiene un email registrado" });
+      }
+      const clientName = `${client.name || ""} ${client.surname || ""}`.trim() || "Cliente";
 
       const agentName = `${agent.name || ''} ${agent.surname || ''}`.trim() || 'Tu agente';
       
@@ -4878,7 +4887,7 @@ Gracias!
       // Enviar email de solicitud de reseña
       const emailSent = await sendReviewRequest(
         clientEmail, 
-        clientName || 'Cliente', 
+        clientName,
         agentName,
         agencyName,
         agentProfileUrl,
@@ -4889,10 +4898,7 @@ Gracias!
         return res.status(500).json({ message: "Error al enviar la solicitud de reseña" });
       }
 
-      const { clientId } = req.body;
-      if (clientId) {
-        await storage.updateClientProfile(clientId, { reviewRequestSentAt: new Date() });
-      }
+      await storage.updateClientProfile(client.id, { reviewRequestSentAt: new Date() });
 
       res.status(200).json({ success: true, message: "Solicitud de reseña enviada correctamente" });
     } catch (error) {

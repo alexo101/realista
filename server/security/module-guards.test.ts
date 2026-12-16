@@ -123,6 +123,8 @@ test("module restrictions and ownership are enforced on current sessions", {
     assert.equal((await request(`/api/clients/${ownClient.id}`, foreign)).status, 403);
     assert.equal((await request(`/api/clients/${ownClient.id}`, client)).status, 200);
     assert.equal((await request(`/api/clients/${foreignClient.id}`, client)).status, 403);
+    assert.equal((await request(`/api/agents/${a.id}/review-request`, actor, "POST", {})).status, 400, "review requests require a selected client");
+    assert.equal((await request(`/api/agents/${a.id}/review-request`, actor, "POST", { clientId: foreignClient.id })).status, 403, "agents cannot request reviews from another agent's client");
     const ownPayload = await (await request(`/api/clients/${ownClient.id}`, actor)).json() as Record<string, unknown>;
     assert.equal(ownPayload.password, undefined);
     assert.equal((await request(`/api/clients/${sharedClient.id}`, actor)).status, 200);

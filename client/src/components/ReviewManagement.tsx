@@ -393,7 +393,7 @@ export function ReviewManagement({ userId, userType }: { userId: number, userTyp
   const [selectedReview, setSelectedReview] = useState<Review | null>(null);
   const [isResponseDialogOpen, setIsResponseDialogOpen] = useState(false);
   const [sendingRequestTo, setSendingRequestTo] = useState<number | null>(null);
-  const [reviewConfirmClient, setReviewConfirmClient] = useState<{id: number, name: string} | null>(null);
+  const [reviewConfirmClient, setReviewConfirmClient] = useState<Pick<EligibleClient, "id" | "name" | "surname" | "email"> | null>(null);
   
   // Consulta para obtener las reseñas
   const {
@@ -429,13 +429,8 @@ export function ReviewManagement({ userId, userType }: { userId: number, userTyp
   // Mutación para enviar solicitud de reseña
   const sendReviewRequestMutation = useMutation({
     mutationFn: async (clientId: number) => {
-      const client = eligibleClients.find(c => c.id === clientId);
-      if (!client) throw new Error("Cliente no encontrado");
-      
       return apiRequest("POST", `/api/agents/${userId}/review-request`, {
-        clientEmail: client.email,
-        clientName: `${client.name} ${client.surname || ''}`.trim(),
-        clientId: client.id
+        clientId,
       });
     },
     onSuccess: (_, clientId) => {
@@ -525,8 +520,13 @@ export function ReviewManagement({ userId, userType }: { userId: number, userTyp
   });
   
   // Handler para abrir confirmación de solicitud de reseña
-  const handleOpenReviewConfirm = (clientId: number, clientName: string) => {
-    setReviewConfirmClient({ id: clientId, name: clientName });
+  const handleOpenReviewConfirm = (client: EligibleClient) => {
+    setReviewConfirmClient({
+      id: client.id,
+      name: client.name,
+      surname: client.surname,
+      email: client.email,
+    });
   };
 
   // Handler para enviar solicitud de reseña (después de confirmar)
@@ -763,7 +763,7 @@ export function ReviewManagement({ userId, userType }: { userId: number, userTyp
                           <Button
                             size="sm"
                             className="w-full mt-3"
-                            onClick={() => handleOpenReviewConfirm(client.id, `${client.name} ${client.surname || ''}`.trim())}
+                            onClick={() => handleOpenReviewConfirm(client)}
                             disabled={sendingRequestTo === client.id}
                             data-testid={`button-request-review-mobile-${client.id}`}
                           >
@@ -837,7 +837,7 @@ export function ReviewManagement({ userId, userType }: { userId: number, userTyp
                               <TableCell className="text-right">
                                 <Button
                                   size="sm"
-                                  onClick={() => handleOpenReviewConfirm(client.id, `${client.name} ${client.surname || ''}`.trim())}
+                                  onClick={() => handleOpenReviewConfirm(client)}
                                   disabled={sendingRequestTo === client.id}
                                   data-testid={`button-request-review-${client.id}`}
                                 >
@@ -881,9 +881,22 @@ export function ReviewManagement({ userId, userType }: { userId: number, userTyp
           <DialogHeader>
             <DialogTitle>{t("reviews.confirm_request")}</DialogTitle>
             <DialogDescription>
-              {t("reviews.confirm_request_description", { name: reviewConfirmClient?.name || "" })}
+              {t("reviews.confirm_request_description", {
+                name: `${reviewConfirmClient?.name || ""} ${reviewConfirmClient?.surname || ""}`.trim(),
+              })}
             </DialogDescription>
           </DialogHeader>
+          {reviewConfirmClient && (
+            <div className="rounded-md border bg-muted/40 px-3 py-2">
+              <p className="text-sm font-medium">
+                {`${reviewConfirmClient.name} ${reviewConfirmClient.surname || ""}`.trim()}
+              </p>
+              <p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+                <Mail className="h-4 w-4 shrink-0" />
+                <span className="break-all">{reviewConfirmClient.email || t("reviews.no_email")}</span>
+              </p>
+            </div>
+          )}
           <DialogFooter>
             <Button 
               variant="outline" 
@@ -894,7 +907,7 @@ export function ReviewManagement({ userId, userType }: { userId: number, userTyp
             </Button>
             <Button 
               onClick={handleConfirmReviewRequest}
-              disabled={sendReviewRequestMutation.isPending}
+              disabled={sendReviewRequestMutation.isPending || !reviewConfirmClient?.email?.trim()}
             >
               {sendReviewRequestMutation.isPending ? t("reviews.sending") : t("reviews.send_request")}
             </Button>
