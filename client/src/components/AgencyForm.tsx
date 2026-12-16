@@ -440,7 +440,7 @@ export function AgencyForm({ agency, onSubmit, onCancel, isSubmitting }: AgencyF
             </div>
             </div>
 
-            <div data-tour="agencia-social">
+            <div className="pb-6" data-tour="agencia-social">
               <Label className="inline-flex items-center">
                 {t("manage.agency.social_links")}
                 <SavedIndicator
