@@ -2149,7 +2149,7 @@ export async function registerRoutes(app: Express, options?: {
   );
 
   app.get("/api/properties", (req, res, next) => {
-    if (req.query.includeInactive === "true") return requireAuth(req, res, next);
+    if (req.query.includeInactive === "true" || req.query.forLinking === "true") return requireAuth(req, res, next);
     next();
   }, async (req, res) => {
     try {
@@ -2249,6 +2249,14 @@ export async function registerRoutes(app: Express, options?: {
         // Override raw exclusion params with the parsed/validated booleans
         const sanitizedQuery = { ...updatedQuery, ...exclusionFilters };
         properties = await storage.searchProperties(sanitizedQuery);
+      }
+      if (req.query.forLinking === "true" && (agentId || agencyId) && !mostViewed) {
+        if (req.user!.isClient) return res.sendStatus(403);
+        res.set("Cache-Control", "private, no-store");
+        return res.json(properties.map(property => ({
+          ...publicPropertyDto(property),
+          ...(canManageLoadedProperty(req.user, property) ? { reference: property.reference } : {}),
+        })));
       }
       res.json(properties.map(publicPropertyDto));
     } catch (error) {
