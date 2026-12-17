@@ -182,6 +182,7 @@ export default function ClientProfile() {
   const [formReady, setFormReady] = useState(false);
   const [phoneFieldFocused, setPhoneFieldFocused] = useState(false);
   const profileInitializedRef = useRef(false);
+  const savedAvatar = useRef("");
 
   // Route guards
   useEffect(() => {
@@ -295,6 +296,7 @@ export default function ClientProfile() {
     if (profileInitializedRef.current) return;
     if (isLoadingProfile || !user?.id) return;
 
+    savedAvatar.current = clientProfileData?.avatar || user?.avatar || "";
     if (clientProfileData) {
       form.reset({
         name: clientProfileData.name || user?.name || "",
@@ -304,7 +306,7 @@ export default function ClientProfile() {
           : user?.phone && user.phone !== "000000000"
             ? user.phone
             : "",
-        avatar: clientProfileData.avatar || user?.avatar || "",
+        avatar: savedAvatar.current,
         employmentStatus: clientProfileData.employmentStatus || "",
         position: clientProfileData.position || "",
         yearsAtPosition: clientProfileData.yearsAtPosition ?? undefined,
@@ -358,7 +360,7 @@ export default function ClientProfile() {
       payload.phone = "";
     }
 
-    if (data.avatar) {
+    if (data.avatar && data.avatar !== savedAvatar.current) {
       payload.avatar = data.avatar;
     }
     if (Number.isFinite(data.yearsAtPosition)) {
@@ -375,6 +377,7 @@ export default function ClientProfile() {
 
     try {
       await apiRequest("PUT", `/api/clients/${user.id}/profile`, payload);
+      if (typeof payload.avatar === "string") savedAvatar.current = payload.avatar;
 
       queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
       queryClient.invalidateQueries({ queryKey: [`/api/clients/${user.id}`] });
