@@ -1278,7 +1278,7 @@ export default function ClientProfile() {
                       <Card 
                         key={agent.id} 
                         className="hover:shadow-md transition-shadow cursor-pointer"
-                        onClick={() => navigate(`/agentes/${agent.slug || agent.id}`)}
+                        onClick={() => navigate(`/agentes/${agent.id}`)}
                       >
                         <CardContent className="p-4">
                           <div className="flex items-center gap-3 mb-3">
