@@ -1,5 +1,5 @@
 import { apiRequest, sessionFetch } from "@/lib/queryClient";
-import { type Page, useConversationHistory } from "@/hooks/use-conversation-history";
+import { type Page, type ThreadCursor, useConversationHistory } from "@/hooks/use-conversation-history";
 import { useState, useEffect, useRef, type MouseEvent } from "react";
 import { useUser } from "@/contexts/user-context";
 import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -65,7 +65,7 @@ export function ConversationalMessages() {
   const { t } = useLanguage();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedConversation, setSelectedConversation] = useState<Conversation | null>(null);
-  const [nextThreadOffset, setNextThreadOffset] = useState<number | null>(null);
+  const [nextThreadCursor, setNextThreadCursor] = useState<ThreadCursor | null>(null);
   const history = useConversationHistory<Message>(selectedConversation?.id);
   const [searchTerm, setSearchTerm] = useState("");
   const [newMessage, setNewMessage] = useState("");
@@ -96,21 +96,22 @@ export function ConversationalMessages() {
   useEffect(() => {
     if (!user?.id) return;
     const interval = setInterval(() => {
-      void loadThreads(0, true);
+      void loadThreads(undefined, true);
     }, 30_000);
     return () => clearInterval(interval);
   }, [user?.id]);
 
-  const loadThreads = async (offset = 0, refresh = false) => {
+  const loadThreads = async (cursor?: ThreadCursor, refresh = false) => {
     try {
-      const page = await apiRequest("GET", `/api/conversations/agent/${user!.id}` + `?offset=${offset}`) as Page<Conversation>;
+      const query = cursor ? `?${new URLSearchParams({ beforeActivity: cursor.activity, beforeId: String(cursor.id) })}` : "";
+      const page = await apiRequest("GET", `/api/conversations/agent/${user!.id}${query}`) as Page<Conversation>;
       setConversations(current => {
-        if (!offset && !refresh) return page.items;
+        if (!cursor && !refresh) return page.items;
         const byId = new Map(current.map(item => [item.id, item]));
         for (const item of page.items) byId.set(item.id, item);
         return Array.from(byId.values());
       });
-      if (!refresh) setNextThreadOffset(page.nextOffset);
+      if (!refresh) setNextThreadCursor(page.nextCursor);
     } catch {
       if (!refresh) toast({ title: t("common.error"), description: t("messages.load_error"), variant: "destructive" });
     } finally {
@@ -403,8 +404,8 @@ export function ConversationalMessages() {
             </div>
             
             <div className="overflow-y-auto flex-1 min-h-0" data-tour="mensajes-list">
-              {nextThreadOffset !== null && (
-                <Button variant="ghost" onClick={() => void loadThreads(nextThreadOffset)}>{t("messages.load_more_threads")}</Button>
+              {nextThreadCursor !== null && (
+                <Button variant="ghost" onClick={() => void loadThreads(nextThreadCursor)}>{t("messages.load_more_threads")}</Button>
               )}
               {filteredConversations.length === 0 ? (
                 <div className="p-4 text-center text-gray-500 text-sm md:text-base">

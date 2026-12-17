@@ -3157,42 +3157,53 @@ export class DatabaseStorage implements IStorage {
     return results as Inquiry[];
   }
 
-  async getConversationSummaries(scope: { agentId: number } | { clientId: number; email: string }, limit: number, offset: number) {
+  async getConversationSummaries(
+    scope: { agentId: number } | { clientId: number; email: string },
+    limit: number,
+    cursor?: { activity: string; id: number },
+  ) {
     const scopeCondition = "agentId" in scope ? eq(inquiries.agentId, scope.agentId)
       : or(eq(inquiries.ownerClientId, scope.clientId), eq(inquiries.email, scope.email));
+    const latest = db.selectDistinctOn([conversationMessages.inquiryId], {
+      inquiryId: conversationMessages.inquiryId,
+      content: conversationMessages.content,
+      createdAt: conversationMessages.createdAt,
+    }).from(conversationMessages)
+      .innerJoin(inquiries, eq(inquiries.id, conversationMessages.inquiryId))
+      .where(scopeCondition)
+      .orderBy(conversationMessages.inquiryId, desc(conversationMessages.createdAt), desc(conversationMessages.id))
+      .as("latest");
+    const activity = sql`coalesce(${latest.createdAt}, ${inquiries.createdAt})`;
     const rows = await db.select({
       id: inquiries.id, agentId: inquiries.agentId, ownerClientId: inquiries.ownerClientId,
       name: inquiries.name, email: inquiries.email, phone: inquiries.phone, status: inquiries.status,
       propertyUuid: inquiries.propertyUuid, propertyTitle: properties.title, propertyAddress: properties.address,
       agentName: sql<string>`coalesce(nullif(trim(concat_ws(' ', ${agents.name}, ${agents.surname})), ''), 'Agente')`,
       agentAvatar: agents.avatar,
-      message: inquiries.message, createdAt: inquiries.createdAt,
+      lastMessage: sql<string>`coalesce(${latest.content}, ${inquiries.message})`,
+      lastMessageTime: sql<Date>`${activity}`.mapWith(inquiries.createdAt),
+      activity: sql<string>`to_char(${activity}, 'YYYY-MM-DD"T"HH24:MI:SS.US')`,
     }).from(inquiries)
       .leftJoin(properties, eq(inquiries.propertyUuid, properties.uuid))
       .leftJoin(agents, eq(agents.id, inquiries.agentId))
-      .where(scopeCondition)
-      .orderBy(desc(inquiries.createdAt), desc(inquiries.id))
-      .limit(limit).offset(offset);
+      .leftJoin(latest, eq(latest.inquiryId, inquiries.id))
+      .where(and(scopeCondition, cursor
+        ? sql`(${activity}, ${inquiries.id}) < (${cursor.activity}::timestamp, ${cursor.id})`
+        : undefined))
+      .orderBy(desc(activity), desc(inquiries.id))
+      .limit(limit);
     if (!rows.length) return [];
-    const messagesQuery = db.selectDistinctOn([conversationMessages.inquiryId], {
-      inquiryId: conversationMessages.inquiryId, content: conversationMessages.content, createdAt: conversationMessages.createdAt,
-    }).from(conversationMessages)
-      .where(inArray(conversationMessages.inquiryId, rows.map(row => row.id)))
-      .orderBy(conversationMessages.inquiryId, desc(conversationMessages.createdAt), desc(conversationMessages.id));
-    const participantsQuery = "agentId" in scope ? db.selectDistinctOn([clients.email], {
+    const participants = "agentId" in scope ? await db.selectDistinctOn([clients.email], {
       id: clients.id, email: clients.email, name: clients.name, surname: clients.surname,
     }).from(clients).where(inArray(clients.email, Array.from(new Set(rows.map(row => row.email)))))
       .orderBy(clients.email, clients.id) : [];
-    const [messages, participants] = await Promise.all([messagesQuery, participantsQuery]);
-    const latest = new Map(messages.map(message => [message.inquiryId, message]));
     const byEmail = new Map(participants.map(participant => [participant.email, participant]));
     return rows.map(row => ({
       clientId: byEmail.get(row.email)?.id ?? null,
       clientName: byEmail.has(row.email)
         ? [byEmail.get(row.email)?.name, byEmail.get(row.email)?.surname].filter(Boolean).join(" ")
         : row.name,
-      ...row, lastMessage: latest.get(row.id)?.content ?? row.message,
-      lastMessageTime: latest.get(row.id)?.createdAt ?? row.createdAt,
+      ...row,
     }));
   }
 

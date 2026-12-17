@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 
-export type Page<T> = { items: T[]; nextOffset: number | null };
+export type ThreadCursor = { activity: string; id: number };
+export type Page<T> = { items: T[]; nextCursor: ThreadCursor | null };
 type HistoryPage<T> = { items: T[]; nextBefore: number | null };
 
 export function useConversationHistory<Message extends { id: number }>(id?: number) {

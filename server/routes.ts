@@ -5581,16 +5581,21 @@ export async function registerRoutes(app: Express, options?: {
     offset: z.coerce.number().int().min(0).max(2_147_483_647).default(0),
   });
   const listingPage = conversationPage.extend({ limit: z.coerce.number().int().min(1).max(100).default(100) });
+  const threadPage = conversationPage.pick({ limit: true }).extend({
+    beforeActivity: z.string().datetime({ precision: 6, local: true }).optional(),
+    beforeId: z.coerce.number().int().positive().max(2_147_483_647).optional(),
+  }).refine(value => (value.beforeActivity === undefined) === (value.beforeId === undefined));
   for (const kind of ["agent", "client"] as const) {
     app.get(`/api/conversations/${kind}/:identifier`, async (req, res) => {
-      const page = conversationPage.safeParse(req.query);
+      const page = threadPage.safeParse(req.query);
       if (!page.success) return res.sendStatus(400);
       try {
         const scope = kind === "agent"
           ? { agentId: Number(req.params.identifier) }
           : { clientId: req.user!.id, email: req.user!.email };
-        const { limit, offset } = page.data;
-        const rows = await storage.getConversationSummaries(scope, limit + 1, offset);
+        const { limit, beforeActivity, beforeId } = page.data;
+        const rows = await storage.getConversationSummaries(scope, limit + 1,
+          beforeActivity && beforeId ? { activity: beforeActivity, id: beforeId } : undefined);
         const items = rows.slice(0, limit).map(row => ({
           id: row.id, propertyId: row.propertyUuid, propertyTitle: row.propertyTitle || "Sin título",
           propertyAddress: row.propertyAddress || "Dirección no disponible",
@@ -5607,7 +5612,8 @@ export async function registerRoutes(app: Express, options?: {
             status: row.status,
           }),
         }));
-        res.json({ items, nextOffset: rows.length > limit ? offset + limit : null });
+        const last = rows[limit - 1];
+        res.json({ items, nextCursor: rows.length > limit ? { activity: last.activity, id: last.id } : null });
       } catch (error) {
         console.error("Error fetching conversations:", error);
         res.status(500).json({ message: "Error al cargar conversaciones" });
