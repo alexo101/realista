@@ -405,7 +405,9 @@ export const conversationMessages = pgTable("conversation_messages", {
   content: text("content").notNull(),
   status: text("status").notNull().default("sent"), // "sent", "delivered", "read"
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, table => ({
+  historyIdx: index("conversation_messages_inquiry_created_id_idx").on(table.inquiryId, table.createdAt, table.id),
+}));
 
 export const pinnedConversations = pgTable("pinned_conversations", {
   id: serial("id").primaryKey(),

@@ -18,7 +18,7 @@ import {
 } from "./security/property-inventory";
 import { installModuleGuards } from "./security/module-guards";
 import { ensureCsrfToken, protectSessionWrites, regenerateLoginSession, requireCsrfForStateChange, sessionCookieName, sessionCookieOptions } from "./security/session-security";
-import { isPublicProperty, publicPropertyDto } from "./security/property-publication";
+import { isPublicProperty, publicPropertyDto, publicPropertyListDto } from "./security/property-publication";
 import { documentTypeFor, maxDocumentBytes, maxPendingDocuments } from "./security/property-documents";
 import { createDescriptionLimiter, descriptionInput } from "./security/description-generation";
 import { agencyLinkFields, httpUrl } from "@shared/http-url";
@@ -31,7 +31,6 @@ import {
   insertAgencySchema,
   insertAgentSchema,
   insertPropertyVisitRequestSchema,
-  type Inquiry,
   properties as propertyTable,
   propertyDocuments,
   adminAuditLogs,
@@ -2204,10 +2203,13 @@ export async function registerRoutes(app: Express, options?: {
         const limit = req.query.limit ? parseInt(req.query.limit as string) : 6;
         properties = await storage.getMostViewedProperties(limit, operationType);
         debugLog(`Returning ${properties.length} most viewed properties with operationType=${operationType}`);
-      } else if (agentId) {
-        properties = await storage.getPropertiesByAgent(agentId);
-      } else if (agencyId) {
-        properties = await storage.getPropertiesByAgency(agencyId);
+      } else if (agentId || agencyId) {
+        const page = listingPage.safeParse(req.query);
+        if (!page.success) return res.sendStatus(400);
+        const { limit, offset } = page.data;
+        properties = agentId ? await storage.getPropertiesByAgent(agentId, limit, offset)
+          : await storage.getPropertiesByAgency(agencyId!, limit, offset);
+        if (req.query.forLinking !== "true") return res.json(properties.map(publicPropertyListDto));
       } else {
         // Apply neighborhood hierarchy expansion to property search
         let updatedQuery = { ...req.query };
@@ -4098,9 +4100,11 @@ export async function registerRoutes(app: Express, options?: {
       }
 
       console.log(`Fetching properties for agent ID: ${agentId} from route handler`);
-      const properties = await storage.getPropertiesByAgent(agentId);
+      const page = listingPage.safeParse(req.query);
+      if (!page.success) return res.sendStatus(400);
+      const properties = await storage.getPropertiesByAgent(agentId, page.data.limit, page.data.offset);
       console.log(`Returning ${properties.length} properties for agent ID: ${agentId}`);
-      res.json(properties.map(publicPropertyDto));
+      res.json(properties.map(publicPropertyListDto));
     } catch (error) {
       console.error('Error getting agent properties:', error);
       res.status(500).json({ message: "Failed to get agent properties" });
@@ -4158,8 +4162,10 @@ export async function registerRoutes(app: Express, options?: {
         agencyId = id;
       }
 
-      const properties = await storage.getPropertiesByAgency(agencyId);
-      res.json(properties.map(publicPropertyDto));
+      const page = listingPage.safeParse(req.query);
+      if (!page.success) return res.sendStatus(400);
+      const properties = await storage.getPropertiesByAgency(agencyId, page.data.limit, page.data.offset);
+      res.json(properties.map(publicPropertyListDto));
     } catch (error) {
       console.error('Error getting agency properties:', error);
       res.status(500).json({ message: "Failed to get agency properties" });
@@ -5570,165 +5576,70 @@ export async function registerRoutes(app: Express, options?: {
   });
 
   // Conversational Messages API
-  app.get("/api/conversations/agent/:agentId", async (req, res) => {
-    try {
-      const agentId = parseInt(req.params.agentId);
-      
-      // Get inquiries and transform them into conversations
-      const inquiries = (await storage.getInquiriesByAgent(agentId)) as Array<Inquiry & {
-        property?: { title?: string | null; address?: string | null } | null;
-        propertyId?: string;
-      }>;
-      
-      // Transform inquiries into conversations format with actual message history
-      const conversations = await Promise.all(inquiries.map(async inquiry => {
-        // Get the full message history for this conversation
-        const messageHistory = await storage.getConversationMessages(inquiry.id);
-        
-        // Try to find the actual client by email
-        const actualClient = await storage.getClientByEmail(inquiry.email);
-        
-        let messages = [];
-        
-        if (messageHistory.length > 0) {
-          // Use the persisted message history
-          messages = messageHistory.map(msg => ({
-            id: msg.id,
-            senderId: msg.senderId,
-            senderName: msg.senderName,
-            senderType: msg.senderType,
-            content: msg.content,
-            timestamp: msg.createdAt,
-            isRead: true,
-            status: msg.status || 'sent'
-          }));
-        } else {
-          // If no persisted messages, create the initial message from the inquiry
-          const clientId = actualClient?.id || inquiry.id;
-          messages = [{
-            id: 1,
-            senderId: clientId,
-            senderName: inquiry.name,
-            senderType: 'client',
-            content: inquiry.message || `Consulta sobre la propiedad en ${inquiry.property?.address || 'esta dirección'}.`,
-            timestamp: inquiry.createdAt,
-            isRead: true,
-            status: 'sent'
-          }];
-        }
-
-        // Get the last message for display
-        const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
-        
-        // Use actual client ID if found, otherwise fall back to inquiry ID
-        const clientId = actualClient?.id || null;
-        const clientName = actualClient ? `${actualClient.name} ${actualClient.surname || ''}`.trim() : inquiry.name;
-        
-        return {
-          id: inquiry.id,
-          clientId: clientId, // Using actual client ID from clients table
-          clientName: clientName,
-          clientEmail: inquiry.email,
-          clientPhone: inquiry.phone,
-          propertyId: inquiry.propertyId,
-          propertyTitle: inquiry.property?.title || "Sin título",
-          propertyAddress: inquiry.property?.address || "Dirección no disponible",
-          lastMessage: lastMessage ? lastMessage.content : inquiry.message,
-          lastMessageTime: lastMessage ? lastMessage.timestamp : inquiry.createdAt,
-          unreadCount: inquiry.status === 'pendiente' ? 1 : 0,
-          status: inquiry.status === 'finalizado' ? 'closed' : 'active',
-          messages: messages
-        };
-      }));
-      
-      res.json(conversations);
-    } catch (error) {
-      console.error('Error fetching conversations:', error);
-      res.status(500).json({ message: "Error al cargar conversaciones" });
-    }
+  const conversationPage = z.object({
+    limit: z.coerce.number().int().min(1).max(100).default(30),
+    offset: z.coerce.number().int().min(0).max(2_147_483_647).default(0),
   });
+  const listingPage = conversationPage.extend({ limit: z.coerce.number().int().min(1).max(100).default(100) });
+  for (const kind of ["agent", "client"] as const) {
+    app.get(`/api/conversations/${kind}/:identifier`, async (req, res) => {
+      const page = conversationPage.safeParse(req.query);
+      if (!page.success) return res.sendStatus(400);
+      try {
+        const scope = kind === "agent"
+          ? { agentId: Number(req.params.identifier) }
+          : { clientId: req.user!.id, email: req.user!.email };
+        const { limit, offset } = page.data;
+        const rows = await storage.getConversationSummaries(scope, limit + 1, offset);
+        const items = rows.slice(0, limit).map(row => ({
+          id: row.id, propertyId: row.propertyUuid, propertyTitle: row.propertyTitle || "Sin título",
+          propertyAddress: row.propertyAddress || "Dirección no disponible",
+          lastMessage: row.lastMessage, lastMessageTime: row.lastMessageTime,
+          ...(kind === "agent" ? {
+            clientId: row.clientId, clientName: row.clientName, clientEmail: row.email, clientPhone: row.phone,
+            unreadCount: row.status === "pendiente" ? 1 : 0, status: row.status === "finalizado" ? "closed" : "active",
+          } : {
+            viewerRole: row.ownerClientId === req.user!.id ? "owner" : "applicant",
+            agentId: row.agentId,
+            agentName: row.ownerClientId === req.user!.id ? row.name : row.agentName,
+            agentAvatar: row.ownerClientId === req.user!.id ? undefined : row.agentAvatar,
+            unreadCount: row.ownerClientId === req.user!.id && row.status === "pendiente" ? 1 : 0,
+            status: row.status,
+          }),
+        }));
+        res.json({ items, nextOffset: rows.length > limit ? offset + limit : null });
+      } catch (error) {
+        console.error("Error fetching conversations:", error);
+        res.status(500).json({ message: "Error al cargar conversaciones" });
+      }
+    });
+  }
 
-  app.get("/api/conversations/client/:clientEmail", async (req, res) => {
+  app.get("/api/conversations/:conversationId/messages", async (req, res) => {
+    const page = conversationPage.pick({ limit: true }).extend({
+      before: z.coerce.number().int().positive().max(2_147_483_647).optional(),
+    }).safeParse(req.query);
+    if (!page.success) return res.sendStatus(400);
     try {
-      const clientEmail = req.params.clientEmail;
-      const owner = await storage.getClientByEmail(clientEmail);
-      type ListedInquiry = Inquiry & {
-        property?: { title?: string | null; address?: string | null } | null;
-        agent?: { name?: string | null; surname?: string | null; avatar?: string | null } | null;
-      };
-      const sentInquiries = (await storage.getInquiriesByClient(clientEmail)) as ListedInquiry[];
-      const ownedInquiries = (owner ? await storage.getInquiriesByOwnerClient(owner.id) : []) as ListedInquiry[];
-      const ownedIds = new Set(ownedInquiries.map((inquiry) => inquiry.id));
-      const inquiries = [
-        ...ownedInquiries.map((inquiry) => ({ inquiry, viewerRole: "owner" as const })),
-        ...sentInquiries
-          .filter((inquiry) => !ownedIds.has(inquiry.id))
-          .map((inquiry) => ({ inquiry, viewerRole: "applicant" as const })),
-      ];
-      
-      // Transform inquiries into conversations format from client perspective with actual message history
-      const conversations = await Promise.all(inquiries.map(async ({ inquiry, viewerRole }) => {
-        // Get the full message history for this conversation
-        const messageHistory = await storage.getConversationMessages(inquiry.id);
-        
-        let messages = [];
-        
-        if (messageHistory.length > 0) {
-          // Use the persisted message history
-          messages = messageHistory.map(msg => ({
-            id: msg.id,
-            senderId: msg.senderId,
-            senderName: msg.senderName,
-            senderType: msg.senderType,
-            content: msg.content,
-            timestamp: msg.createdAt,
-            isRead: true,
-            status: msg.status || 'sent'
-          }));
-        } else {
-          // If no persisted messages, create the initial message from the inquiry
-          messages = [{
-            id: 1,
-            senderId: inquiry.id,
-            senderName: inquiry.name,
-            senderType: 'client',
-            content: inquiry.message || `Consulta sobre la propiedad en ${inquiry.property?.address || 'esta dirección'}.`,
-            timestamp: inquiry.createdAt,
-            isRead: true,
-            status: 'sent'
-          }];
-        }
-
-        // Get the last message for display
-        const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
-        const agentRecord = inquiry.agent;
-        const counterpartName = viewerRole === "owner"
-          ? inquiry.name
-          : agentRecord?.name
-            ? `${agentRecord.name} ${agentRecord.surname || ""}`.trim()
-            : "Agente";
-        
-        return {
-          id: inquiry.id,
-          viewerRole,
-          agentId: inquiry.agentId,
-          agentName: counterpartName,
-          agentAvatar: viewerRole === "owner" ? undefined : agentRecord?.avatar,
-          propertyId: inquiry.propertyUuid,
-          propertyTitle: inquiry.property?.title || "Sin título",
-          propertyAddress: inquiry.property?.address || "Dirección no disponible",
-          lastMessage: lastMessage ? lastMessage.content : inquiry.message,
-          lastMessageTime: lastMessage ? lastMessage.timestamp : inquiry.createdAt,
-          status: inquiry.status,
-          unreadCount: viewerRole === "owner" && inquiry.status === "pendiente" ? 1 : 0,
-          messages: messages
-        };
+      const id = Number(req.params.conversationId);
+      const { limit, before } = page.data;
+      const rows = await storage.getConversationMessages(id, limit + 1, before);
+      const items = rows.slice(0, limit).reverse().map(({ createdAt, ...row }) => ({
+        ...row, timestamp: createdAt, isRead: true,
       }));
-      
-      res.json(conversations);
+      if (!before && !items.length) {
+        const inquiry = await storage.getInquiryById(id);
+        if (!inquiry) return res.sendStatus(404);
+        const client = req.user!.isClient ? undefined : await storage.getClientByEmail(inquiry.email);
+        return res.json({ items: [{
+          id: 1, senderId: client?.id ?? inquiry.id, senderName: inquiry.name, senderType: "client",
+          content: inquiry.message || "Consulta sobre la propiedad.", timestamp: inquiry.createdAt, isRead: true, status: "sent",
+        }], nextBefore: null });
+      }
+      res.json({ items, nextBefore: rows.length > limit ? rows[limit - 1].id : null });
     } catch (error) {
-      console.error('Error fetching client conversations:', error);
-      res.status(500).json({ message: "Error al cargar conversaciones del cliente" });
+      console.error("Error fetching conversation history:", error);
+      res.status(500).json({ message: "Error al cargar mensajes" });
     }
   });
 

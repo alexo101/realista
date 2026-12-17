@@ -1,3 +1,4 @@
+import { fetchPropertyList } from "@/lib/property-list";
 import { sessionFetch } from "@/lib/queryClient";
 import { useEffect, useState } from "react";
 import { useParams, Link } from "wouter";
@@ -333,12 +334,7 @@ export default function AgencyProfile() {
       
       try {
         // Usamos la ruta dedicada para obtener todas las propiedades vinculadas a la agencia
-        const response = await fetch(`/api/agencies/${identifier}/properties`);
-        if (!response.ok) {
-          console.error('Error fetching agency properties:', response.statusText);
-          return [];
-        }
-        return response.json();
+        return await fetchPropertyList(`/api/agencies/${identifier}/properties`);
       } catch (error) {
         console.error('Error fetching agency properties:', error);
         return [];

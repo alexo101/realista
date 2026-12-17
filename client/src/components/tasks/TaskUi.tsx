@@ -1,3 +1,4 @@
+import { fetchPropertyList } from "@/lib/property-list";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -132,9 +133,7 @@ function useTaskLookups(agentId: number) {
       const url = agent?.agencyId
         ? `/api/agencies/${agent.agencyId}/properties`
         : `/api/agents/${agentId}/properties`;
-      const response = await fetch(url);
-      if (!response.ok) throw new Error("Failed to fetch properties");
-      return response.json();
+      return fetchPropertyList(url);
     },
   });
   return { agent, clients, properties };

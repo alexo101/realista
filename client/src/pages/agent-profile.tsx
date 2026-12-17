@@ -1,3 +1,4 @@
+import { fetchPropertyList } from "@/lib/property-list";
 import { useEffect, useState } from "react";
 import { useParams, Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
@@ -283,11 +284,7 @@ export default function AgentProfile() {
   const { data: agentProperties = [], isFetching: propertiesFetching } = useQuery<Property[]>({
     queryKey: [`/api/agents/${identifier}/properties`],
     queryFn: async () => {
-      const response = await fetch(`/api/agents/${identifier}/properties`);
-      if (!response.ok) {
-        return [];
-      }
-      return response.json();
+      return fetchPropertyList(`/api/agents/${identifier}/properties`);
     },
     enabled: !!identifier
   });

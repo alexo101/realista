@@ -1,3 +1,4 @@
+import { fetchPropertyList } from "@/lib/property-list";
 import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -113,9 +114,7 @@ export function AgentEventForm({ agentId, event, onSubmit, onCancel, isLoading, 
     queryKey: ["/api/agencies", agentData?.agencyId, "properties"],
     enabled: !!agentData?.agencyId,
     queryFn: async () => {
-      const response = await fetch(`/api/agencies/${agentData.agencyId}/properties`);
-      if (!response.ok) throw new Error("Failed to fetch properties");
-      return response.json();
+      return fetchPropertyList(`/api/agencies/${agentData.agencyId}/properties`);
     }
   });
 

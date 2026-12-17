@@ -244,9 +244,9 @@ export interface IStorage {
   getProperty(uuid: string): Promise<Property | undefined>;
   getPropertyByUuid(uuid: string): Promise<Property | undefined>;
   getPropertyBySlug(slug: string): Promise<Property | undefined>;
-  getPropertiesByAgent(agentId: number): Promise<Property[]>;
+  getPropertiesByAgent(agentId: number, limit: number, offset: number): Promise<Property[]>;
   getPropertyByClientId(clientId: number): Promise<Property | undefined>;
-  getPropertiesByAgency(agencyId: number): Promise<Property[]>;
+  getPropertiesByAgency(agencyId: number, limit: number, offset: number): Promise<Property[]>;
   getActivePropertiesCount(agencyId: number): Promise<number>;
   createProperty(property: InsertProperty): Promise<Property>;
   updateProperty(uuid: string, property: InsertProperty): Promise<Property>;
@@ -314,15 +314,13 @@ export interface IStorage {
 
   // Inquiries (Consultas de propiedad)
   getInquiriesByAgent(agentId: number): Promise<Inquiry[]>;
-  getInquiriesByClient(clientEmail: string): Promise<Inquiry[]>;
-  getInquiriesByOwnerClient(clientId: number): Promise<Inquiry[]>;
   getInquiryById(id: number): Promise<Inquiry | undefined>;
   createInquiry(inquiry: InsertInquiry): Promise<Inquiry>;
   updateInquiryStatus(id: number, status: string): Promise<Inquiry>;
 
   // Conversation Messages
   createConversationMessage(message: InsertConversationMessage): Promise<ConversationMessage>;
-  getConversationMessages(inquiryId: number): Promise<ConversationMessage[]>;
+  getConversationMessages(inquiryId: number, limit: number, before?: number): Promise<ConversationMessage[]>;
   markMessagesAsRead(inquiryId: number, readerType: 'client' | 'agent' | 'owner'): Promise<void>;
 
   // Pinned Conversations
@@ -2108,13 +2106,13 @@ export class DatabaseStorage implements IStorage {
     return property;
   }
 
-  async getPropertiesByAgent(agentId: number): Promise<Property[]> {
+  async getPropertiesByAgent(agentId: number, limit: number, offset: number): Promise<Property[]> {
     console.log(`Fetching active properties for agent ID: ${agentId}`);
     const result = await db
       .select()
       .from(properties)
       .where(and(eq(properties.agentId, agentId), publicPropertyCondition, activePropertyAgency))
-      .orderBy(sql`${properties.createdAt} DESC`);
+      .orderBy(desc(properties.createdAt), desc(properties.uuid)).limit(limit).offset(offset);
 
     console.log(`Found ${result.length} active properties for agent ID: ${agentId}`);
     return result;
@@ -2199,7 +2197,7 @@ export class DatabaseStorage implements IStorage {
     }));
   }
 
-  async getPropertiesByAgency(agencyId: number): Promise<Property[]> {
+  async getPropertiesByAgency(agencyId: number, limit: number, offset: number): Promise<Property[]> {
     try {
       if (!await this.getAgencyById(agencyId)) return [];
       console.log(`Obteniendo propiedades para la agencia ${agencyId}`);
@@ -2232,7 +2230,7 @@ export class DatabaseStorage implements IStorage {
         .select()
         .from(properties)
         .where(whereCondition)
-        .orderBy(sql`${properties.createdAt} DESC`);
+        .orderBy(desc(properties.createdAt), desc(properties.uuid)).limit(limit).offset(offset);
 
       console.log(`Total de propiedades para la agencia ${agencyId}: ${allProperties.length} (optimized single query)`);
 
@@ -3159,65 +3157,43 @@ export class DatabaseStorage implements IStorage {
     return results as Inquiry[];
   }
 
-  async getInquiriesByClient(clientEmail: string): Promise<Inquiry[]> {
-    const results = await db
-      .select({
-        id: inquiries.id,
-        name: inquiries.name,
-        email: inquiries.email,
-        phone: inquiries.phone,
-        message: inquiries.message,
-        propertyUuid: inquiries.propertyUuid,
-        agentId: inquiries.agentId,
-        ownerClientId: inquiries.ownerClientId,
-        status: inquiries.status,
-        createdAt: inquiries.createdAt,
-        property: {
-          title: properties.title,
-          address: properties.address,
-          reference: properties.reference,
-        },
-        agent: {
-          id: agents.id,
-          name: agents.name,
-          surname: agents.surname,
-          avatar: agents.avatar,
-        },
-      })
-      .from(inquiries)
+  async getConversationSummaries(scope: { agentId: number } | { clientId: number; email: string }, limit: number, offset: number) {
+    const scopeCondition = "agentId" in scope ? eq(inquiries.agentId, scope.agentId)
+      : or(eq(inquiries.ownerClientId, scope.clientId), eq(inquiries.email, scope.email));
+    const rows = await db.select({
+      id: inquiries.id, agentId: inquiries.agentId, ownerClientId: inquiries.ownerClientId,
+      name: inquiries.name, email: inquiries.email, phone: inquiries.phone, status: inquiries.status,
+      propertyUuid: inquiries.propertyUuid, propertyTitle: properties.title, propertyAddress: properties.address,
+      agentName: sql<string>`coalesce(nullif(trim(concat_ws(' ', ${agents.name}, ${agents.surname})), ''), 'Agente')`,
+      agentAvatar: agents.avatar,
+      message: inquiries.message, createdAt: inquiries.createdAt,
+    }).from(inquiries)
       .leftJoin(properties, eq(inquiries.propertyUuid, properties.uuid))
-      .leftJoin(agents, eq(inquiries.agentId, agents.id))
-      .where(eq(inquiries.email, clientEmail))
-      .orderBy(sql`${inquiries.createdAt} DESC`);
-    
-    return results as Inquiry[];
-  }
-
-  async getInquiriesByOwnerClient(clientId: number): Promise<Inquiry[]> {
-    const results = await db
-      .select({
-        id: inquiries.id,
-        name: inquiries.name,
-        email: inquiries.email,
-        phone: inquiries.phone,
-        message: inquiries.message,
-        propertyUuid: inquiries.propertyUuid,
-        agentId: inquiries.agentId,
-        ownerClientId: inquiries.ownerClientId,
-        status: inquiries.status,
-        createdAt: inquiries.createdAt,
-        property: {
-          title: properties.title,
-          address: properties.address,
-          reference: properties.reference,
-        },
-      })
-      .from(inquiries)
-      .leftJoin(properties, eq(inquiries.propertyUuid, properties.uuid))
-      .where(eq(inquiries.ownerClientId, clientId))
-      .orderBy(sql`${inquiries.createdAt} DESC`);
-
-    return results as Inquiry[];
+      .leftJoin(agents, eq(agents.id, inquiries.agentId))
+      .where(scopeCondition)
+      .orderBy(desc(inquiries.createdAt), desc(inquiries.id))
+      .limit(limit).offset(offset);
+    if (!rows.length) return [];
+    const messagesQuery = db.selectDistinctOn([conversationMessages.inquiryId], {
+      inquiryId: conversationMessages.inquiryId, content: conversationMessages.content, createdAt: conversationMessages.createdAt,
+    }).from(conversationMessages)
+      .where(inArray(conversationMessages.inquiryId, rows.map(row => row.id)))
+      .orderBy(conversationMessages.inquiryId, desc(conversationMessages.createdAt), desc(conversationMessages.id));
+    const participantsQuery = "agentId" in scope ? db.selectDistinctOn([clients.email], {
+      id: clients.id, email: clients.email, name: clients.name, surname: clients.surname,
+    }).from(clients).where(inArray(clients.email, Array.from(new Set(rows.map(row => row.email)))))
+      .orderBy(clients.email, clients.id) : [];
+    const [messages, participants] = await Promise.all([messagesQuery, participantsQuery]);
+    const latest = new Map(messages.map(message => [message.inquiryId, message]));
+    const byEmail = new Map(participants.map(participant => [participant.email, participant]));
+    return rows.map(row => ({
+      clientId: byEmail.get(row.email)?.id ?? null,
+      clientName: byEmail.has(row.email)
+        ? [byEmail.get(row.email)?.name, byEmail.get(row.email)?.surname].filter(Boolean).join(" ")
+        : row.name,
+      ...row, lastMessage: latest.get(row.id)?.content ?? row.message,
+      lastMessageTime: latest.get(row.id)?.createdAt ?? row.createdAt,
+    }));
   }
 
   async getInquiryById(id: number): Promise<Inquiry | undefined> {
@@ -3251,12 +3227,16 @@ export class DatabaseStorage implements IStorage {
     return newMessage;
   }
 
-  async getConversationMessages(inquiryId: number): Promise<ConversationMessage[]> {
+  async getConversationMessages(inquiryId: number, limit: number, before?: number): Promise<ConversationMessage[]> {
+    const boundary = db.select({ createdAt: conversationMessages.createdAt }).from(conversationMessages)
+      .where(and(eq(conversationMessages.inquiryId, inquiryId), eq(conversationMessages.id, before ?? 0)));
     return await db
       .select()
       .from(conversationMessages)
-      .where(eq(conversationMessages.inquiryId, inquiryId))
-      .orderBy(conversationMessages.createdAt);
+      .where(and(eq(conversationMessages.inquiryId, inquiryId), before === undefined ? undefined :
+        sql`(${conversationMessages.createdAt}, ${conversationMessages.id}) < ((${boundary}), ${before})`))
+      .orderBy(desc(conversationMessages.createdAt), desc(conversationMessages.id))
+      .limit(limit);
   }
 
   async markMessagesAsRead(inquiryId: number, readerType: 'client' | 'agent' | 'owner'): Promise<void> {

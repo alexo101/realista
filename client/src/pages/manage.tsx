@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { Redirect, useLocation, useRoute, Link } from "wouter";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { fetchPropertyPage, nextPropertyOffset } from "@/lib/property-list";
 import { useUser } from "@/contexts/user-context";
 import { ClaimStatusBanner } from "@/components/ClaimApproval";
 import { useLanguage } from "@/contexts/language-context";
@@ -307,7 +308,6 @@ export default function ManagePage() {
   const [selectedPropertyIds, setSelectedPropertyIds] = useState<Set<string>>(new Set());
   const [propertiesToSendIds, setPropertiesToSendIds] = useState<Set<string>>(new Set());
   const [confirmImageIndexes, setConfirmImageIndexes] = useState<Record<string, number>>({});
-  const [propertyStatuses, setPropertyStatuses] = useState<Record<string, ClientPropertyStatus>>({});
   const [emailMessage, setEmailMessage] = useState("");
   const [showRecommendedOnly, setShowRecommendedOnly] = useState(true);
 
@@ -319,7 +319,6 @@ export default function ManagePage() {
   const [showRecommendedClientsOnly, setShowRecommendedClientsOnly] = useState(true);
   const [selectedClientIdsForProperty, setSelectedClientIdsForProperty] = useState<Set<number>>(new Set());
   const [clientsToSendIds, setClientsToSendIds] = useState<Set<number>>(new Set());
-  const [propertyClientStatuses, setPropertyClientStatuses] = useState<Record<number, ClientPropertyStatus>>({});
   const [propertySendEmailMessage, setPropertySendEmailMessage] = useState("");
   const [propertySendImageIndex, setPropertySendImageIndex] = useState(0);
   const previousVisibility = useRef(sectionVisibility.visibility);
@@ -446,18 +445,20 @@ export default function ManagePage() {
     client.agentId === user?.id ? t("manage.clients.owner_me") : client.agentName || "-";
 
   // Fetch agency properties for sending to clients (includes all active agency properties)
-  const { data: agencyProperties, isLoading: isLoadingAgencyProperties } = useQuery<Property[]>({
-    queryKey: ['/api/properties', { agencyId: currentAgency?.id, forSending: true }],
-    queryFn: async () => {
-      const url = currentAgency?.id 
+  const agencyPropertyPages = useInfiniteQuery({
+    queryKey: ['/api/properties', { agencyId: currentAgency?.id, agentId: user?.id, forSending: true }],
+    queryFn: ({ pageParam }) => {
+      const url = currentAgency?.id
         ? `/api/properties?agencyId=${currentAgency.id}`
         : `/api/properties?agentId=${user?.id}`;
-      const response = await fetch(url, { credentials: 'include' });
-      if (!response.ok) throw new Error('Failed to fetch properties');
-      return response.json();
+      return fetchPropertyPage<Property>(url, pageParam);
     },
+    initialPageParam: 0,
+    getNextPageParam: nextPropertyOffset<Property>,
     enabled: isSendModalOpen && Boolean(user?.id),
   });
+  const agencyProperties = useMemo(() => agencyPropertyPages.data?.pages.flat(), [agencyPropertyPages.data]);
+  const isLoadingAgencyProperties = agencyPropertyPages.isLoading;
 
   const clientPropertyStatusesQuery = useQuery<Array<{
     propertyUuid: string;
@@ -474,13 +475,10 @@ export default function ManagePage() {
     enabled: isSendModalOpen && selectedClientId != null,
   });
 
-  useEffect(() => {
-    const nextStatuses: Record<string, ClientPropertyStatus> = {};
-    for (const record of clientPropertyStatusesQuery.data ?? []) {
-      nextStatuses[record.propertyUuid] = record.status;
-    }
-    setPropertyStatuses(nextStatuses);
-  }, [clientPropertyStatusesQuery.data]);
+  const propertyStatuses = useMemo<Record<string, ClientPropertyStatus>>(
+    () => Object.fromEntries((clientPropertyStatusesQuery.data ?? []).map(record => [record.propertyUuid, record.status])),
+    [clientPropertyStatusesQuery.data],
+  );
 
   const updatePropertyStatusMutation = useMutation({
     mutationFn: async ({
@@ -497,52 +495,29 @@ export default function ManagePage() {
         `/api/clients/${clientId}/property-statuses/${propertyUuid}`,
         { status },
       ),
-    onMutate: ({ propertyUuid, status }) => {
-      const previousStatus = propertyStatuses[propertyUuid];
-      const statusQueryKey = ["/api/clients", selectedClientId, "property-statuses"];
+    onMutate: async ({ propertyUuid, clientId, status }) => {
+      const statusQueryKey = ["/api/clients", clientId, "property-statuses"];
+      await queryClient.cancelQueries({ queryKey: statusQueryKey });
       const previousRecords = queryClient.getQueryData<Array<{
         propertyUuid: string;
         status: ClientPropertyStatus;
       }>>(statusQueryKey);
-      queryClient.setQueryData(statusQueryKey, (records: Array<{
-        propertyUuid: string;
-        status: ClientPropertyStatus;
-      }> = []) => {
-        const existing = records.find((record) => record.propertyUuid === propertyUuid);
-        if (existing) {
-          return records.map((record) =>
-            record.propertyUuid === propertyUuid ? { ...record, status } : record,
-          );
-        }
-        return [...records, { propertyUuid, status }];
-      });
-      setPropertyStatuses((current) => ({ ...current, [propertyUuid]: status }));
-      return { propertyUuid, previousStatus, previousRecords };
+      queryClient.setQueryData(statusQueryKey, (records: NonNullable<typeof previousRecords> = []) =>
+        [...records.filter(record => record.propertyUuid !== propertyUuid), { propertyUuid, status }],
+      );
+      return { statusQueryKey, previousRecords };
     },
     onError: (_error, _variables, context) => {
-      queryClient.setQueryData(
-        ["/api/clients", selectedClientId, "property-statuses"],
-        context?.previousRecords,
-      );
-      setPropertyStatuses((current) => {
-        const next = { ...current };
-        if (context?.previousStatus) {
-          next[context.propertyUuid] = context.previousStatus;
-        } else {
-          delete next[context?.propertyUuid ?? ""];
-        }
-        return next;
-      });
+      if (context) queryClient.setQueryData(context.statusQueryKey, context.previousRecords ?? []);
       toast({
         title: t("common.error"),
         description: t("manage.clients.property_status_update_error"),
         variant: "destructive",
       });
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["/api/clients", selectedClientId, "property-statuses"],
-      });
+    onSettled: (_data, _error, { clientId, propertyUuid }) => {
+      void queryClient.invalidateQueries({ queryKey: ["/api/clients", clientId, "property-statuses"] });
+      void queryClient.invalidateQueries({ queryKey: ["/api/properties", propertyUuid, "client-statuses"] });
     },
   });
 
@@ -626,13 +601,10 @@ export default function ManagePage() {
     enabled: isPropertySendModalOpen && selectedPropertyUuid != null,
   });
 
-  useEffect(() => {
-    const nextStatuses: Record<number, ClientPropertyStatus> = {};
-    for (const record of propertyClientStatusesQuery.data ?? []) {
-      nextStatuses[record.clientId] = record.status;
-    }
-    setPropertyClientStatuses(nextStatuses);
-  }, [propertyClientStatusesQuery.data]);
+  const propertyClientStatuses = useMemo<Record<number, ClientPropertyStatus>>(
+    () => Object.fromEntries((propertyClientStatusesQuery.data ?? []).map(record => [record.clientId, record.status])),
+    [propertyClientStatusesQuery.data],
+  );
 
   const updatePropertyClientStatusMutation = useMutation({
     mutationFn: async ({
@@ -649,52 +621,29 @@ export default function ManagePage() {
         `/api/clients/${clientId}/property-statuses/${propertyUuid}`,
         { status },
       ),
-    onMutate: ({ clientId, status }) => {
-      const previousStatus = propertyClientStatuses[clientId];
-      const statusQueryKey = ["/api/properties", selectedPropertyUuid, "client-statuses"];
+    onMutate: async ({ clientId, propertyUuid, status }) => {
+      const statusQueryKey = ["/api/properties", propertyUuid, "client-statuses"];
+      await queryClient.cancelQueries({ queryKey: statusQueryKey });
       const previousRecords = queryClient.getQueryData<Array<{
         clientId: number;
         status: ClientPropertyStatus;
       }>>(statusQueryKey);
-      queryClient.setQueryData(statusQueryKey, (records: Array<{
-        clientId: number;
-        status: ClientPropertyStatus;
-      }> = []) => {
-        const existing = records.find((record) => record.clientId === clientId);
-        if (existing) {
-          return records.map((record) =>
-            record.clientId === clientId ? { ...record, status } : record,
-          );
-        }
-        return [...records, { clientId, status }];
-      });
-      setPropertyClientStatuses((current) => ({ ...current, [clientId]: status }));
-      return { clientId, previousStatus, previousRecords };
+      queryClient.setQueryData(statusQueryKey, (records: NonNullable<typeof previousRecords> = []) =>
+        [...records.filter(record => record.clientId !== clientId), { clientId, status }],
+      );
+      return { statusQueryKey, previousRecords };
     },
     onError: (_error, _variables, context) => {
-      queryClient.setQueryData(
-        ["/api/properties", selectedPropertyUuid, "client-statuses"],
-        context?.previousRecords,
-      );
-      setPropertyClientStatuses((current) => {
-        const next = { ...current };
-        if (context?.previousStatus) {
-          next[context.clientId] = context.previousStatus;
-        } else {
-          delete next[context?.clientId ?? -1];
-        }
-        return next;
-      });
+      if (context) queryClient.setQueryData(context.statusQueryKey, context.previousRecords ?? []);
       toast({
         title: t("common.error"),
         description: t("manage.clients.property_status_update_error"),
         variant: "destructive",
       });
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["/api/properties", selectedPropertyUuid, "client-statuses"],
-      });
+    onSettled: (_data, _error, { clientId, propertyUuid }) => {
+      void queryClient.invalidateQueries({ queryKey: ["/api/clients", clientId, "property-statuses"] });
+      void queryClient.invalidateQueries({ queryKey: ["/api/properties", propertyUuid, "client-statuses"] });
     },
   });
 
@@ -751,7 +700,6 @@ export default function ManagePage() {
     setClientSearch("");
     setSelectedClientIdsForProperty(new Set());
     setClientsToSendIds(new Set());
-    setPropertyClientStatuses({});
     setPropertySendEmailMessage("");
     setPropertySendImageIndex(0);
     setShowRecommendedClientsOnly(true);
@@ -767,6 +715,7 @@ export default function ManagePage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [`/api/properties?agentId=${user?.id}&includeInactive=true`] });
+      queryClient.invalidateQueries({ queryKey: ["/api/properties"] });
       setIsAddingProperty(false);
       setEditingProperty(null);
       toast({
@@ -794,6 +743,7 @@ export default function ManagePage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [`/api/properties?agentId=${user?.id}&includeInactive=true`] });
+      queryClient.invalidateQueries({ queryKey: ["/api/properties"] });
     },
     onError: (error) => {
       console.error('Error updating property:', error);
@@ -2112,6 +2062,7 @@ export default function ManagePage() {
                   onBack={() => {
                     setViewingProperty(null);
                     queryClient.invalidateQueries({ queryKey: [`/api/properties?agentId=${user?.id}&includeInactive=true`] });
+                    queryClient.invalidateQueries({ queryKey: ["/api/properties"] });
                   }}
                   onEdit={() => {
                     setPropertyToReturnTo(viewingProperty);
@@ -3681,6 +3632,12 @@ export default function ManagePage() {
                             </TooltipProvider>
                           )}
                         </div>
+                        {agencyPropertyPages.hasNextPage && (
+                          <Button type="button" variant="outline" disabled={agencyPropertyPages.isFetchingNextPage}
+                            onClick={() => void agencyPropertyPages.fetchNextPage()}>
+                            {t("manage.properties.load_more")}
+                          </Button>
+                        )}
                       </div>
 
                       <DialogFooter className="mt-4">

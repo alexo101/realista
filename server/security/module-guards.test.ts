@@ -296,6 +296,17 @@ test("module restrictions and ownership are enforced on current sessions", {
     assert.equal((await request(`/api/agent-events/${foreignEvent.id}`, actor, "PATCH", { comments: "not allowed" })).status, 403);
     assert.equal((await request(`/api/agent-events/${event.id}`, actor, "PATCH", { comments: "allowed" })).status, 200);
     assert.equal((await request(`/api/conversations/agent/${a.id}`, foreign)).status, 403);
+    const summaries = await request(`/api/conversations/agent/${a.id}?limit=1`, actor);
+    assert.equal(summaries.status, 200);
+    const summaryPage = await summaries.json();
+    assert.equal(summaryPage.items.length, 1);
+    assert.equal(summaryPage.items[0].messages, undefined);
+    const historyPath = `/api/conversations/${inquiry.id}/messages?limit=1`;
+    assert.equal((await request(historyPath, foreign)).status, 403);
+    const history = await request(historyPath, actor);
+    assert.equal(history.status, 200);
+    assert.equal((await history.json()).items.length, 1);
+    assert.equal((await request(`/api/properties?agentId=${a.id}&limit=101`)).status, 400);
     assert.equal((await request(`/api/conversations/client/${encodeURIComponent(ownClient.email)}`, client)).status, 200);
     assert.equal((await request(`/api/inquiries/${inquiry.id}`, actor)).status, 200);
     assert.equal((await request(`/api/inquiries/${inquiry.id}`, foreign)).status, 403);
