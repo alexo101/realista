@@ -20,3 +20,26 @@ export const agencyLinkFields = {
   agencyWebsite: optionalHttpUrl.nullable().optional(),
   agencySocialMedia: z.record(optionalHttpUrl).nullable().optional(),
 };
+
+export function normalizeLegacyAgencyLinks(draft: Record<string, unknown>) {
+  function normalize(value: unknown) {
+    if (typeof value !== "string") return;
+    const trimmed = value.trim();
+    if (trimmed.length > 2048) return;
+    if (!trimmed || httpUrl(trimmed)) return trimmed;
+    if (!/^(?:[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}-]*[\p{L}\p{N}\p{M}])?[.。．｡])+[\p{L}][\p{L}\p{N}\p{M}-]+(?::\d+)?(?:[/?#]|$)/u.test(trimmed)) return;
+    const prefixed = `https://${trimmed}`;
+    if (httpUrl(prefixed)) return prefixed;
+  }
+  const website = draft.agencyWebsite === null ? null : normalize(draft.agencyWebsite);
+  const social = draft.agencySocialMedia;
+  const socialMedia = social === null ? null : typeof social === "object" && !Array.isArray(social)
+    ? Object.fromEntries(Object.entries(social).flatMap(([name, value]) => {
+      const url = normalize(value);
+      return url === undefined ? [] : [[name, url]];
+    })) : undefined;
+  return {
+    ...(website === undefined ? {} : { agencyWebsite: website }),
+    ...(socialMedia === undefined ? {} : { agencySocialMedia: socialMedia }),
+  };
+}

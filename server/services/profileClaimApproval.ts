@@ -3,7 +3,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { db } from "../db";
 import { adminAuditLogs, agencies, agents, clients, profileClaims } from "@shared/schema";
-import { agencyLinkFields } from "@shared/http-url";
+import { agencyLinkFields, normalizeLegacyAgencyLinks } from "@shared/http-url";
 
 const optionalText = (length: number) => z.string().trim().max(length).nullable().optional();
 export const agentDraftSchema = z.object({
@@ -24,6 +24,7 @@ export const agencyDraftSchema = z.object({
   agencyInfluenceNeighborhoods: z.array(z.string().max(120)).max(100).nullable().optional(),
   agencySupportedLanguages: z.array(z.string().max(80)).max(50).nullable().optional(),
 }).strict();
+const agencyDraftWithoutLinks = agencyDraftSchema.omit({ agencyWebsite: true, agencySocialMedia: true });
 
 export function publicAgentCondition() {
   return sql`NOT EXISTS (SELECT 1 FROM profile_claims pc WHERE pc.status = 'verified' AND pc.profile_type = 'agent' AND pc.agent_id = ${agents.id} AND pc.approval_status <> 'approved')`;
@@ -122,8 +123,10 @@ export async function reviewClaim(id: number, decision: "approved" | "rejected",
     )).for("update");
     if (!claim || claim.approvalStatus !== "pending") return null;
     if (decision === "approved") {
-      const schema = claim.profileType === "agent" ? agentDraftSchema : agencyDraftSchema;
-      const draft = schema.parse(claim.approvalDraft);
+      const { agencyWebsite, agencySocialMedia, ...otherFields } = claim.approvalDraft;
+      const draft = claim.profileType === "agency"
+        ? { ...agencyDraftWithoutLinks.parse(otherFields), ...normalizeLegacyAgencyLinks({ agencyWebsite, agencySocialMedia }) }
+        : agentDraftSchema.parse(claim.approvalDraft);
       if (Object.keys(draft).length) {
         if (claim.profileType === "agent") await tx.update(agents).set(draft).where(eq(agents.id, claim.agentId!));
         else await tx.update(agencies).set(draft).where(eq(agencies.id, claim.agencyId!));
