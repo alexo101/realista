@@ -1,23 +1,32 @@
-type RepairRow = { uuid: string; address: string; neighborhood: string };
+type RepairRow = { uuid: string; address: string; neighborhood: string; city?: string | null; locality?: string | null };
 type Coordinates = { latitude: number; longitude: number };
 type RepairDependencies = {
   getPage: (after: string | undefined, limit: number) => Promise<RepairRow[]>;
-  geocode: (address: string, neighborhood: string) => Promise<Coordinates>;
+  geocode: (address: string, neighborhood: string, city?: string | null, locality?: string | null) => Promise<Coordinates | null>;
   update: (uuid: string, expectedAddress: string, address: string, latitude: number, longitude: number) => Promise<boolean>;
 };
 
-async function geocodeAddress(address: string, neighborhood: string, apiKey: string): Promise<Coordinates> {
+export async function geocodeAddress(address: string, neighborhood: string, city: string | null | undefined,
+  locality: string | null | undefined, apiKey: string, request = fetch): Promise<Coordinates | null> {
+  const addressParts = [address];
+  for (const part of [neighborhood, locality, city, "España"]) {
+    const component = part?.trim();
+    if (component && !addressParts.some(existing => existing.toLowerCase().includes(component.toLowerCase()))) {
+      addressParts.push(component);
+    }
+  }
   const params = new URLSearchParams({
-    address: [address, neighborhood, "Barcelona, España"].filter(Boolean).join(", "),
+    address: addressParts.join(", "),
     region: "es",
     components: "country:ES",
     key: apiKey,
   });
-  const response = await fetch(`https://maps.googleapis.com/maps/api/geocode/json?${params}`, {
+  const response = await request(`https://maps.googleapis.com/maps/api/geocode/json?${params}`, {
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`Geocoding HTTP ${response.status}`);
   const result = await response.json();
+  if (result.status === "OK" && result.results?.[0]?.partial_match === true) return null;
   const point = result.results?.[0]?.geometry?.location;
   if (result.status !== "OK" || !Number.isFinite(point?.lat) || !Number.isFinite(point?.lng)) {
     throw new Error(`Geocoding did not return coordinates (${result.status ?? "invalid result"})`);
@@ -37,7 +46,12 @@ export async function repairPropertyGeocoding({ getPage, geocode, update }: Repa
       summary.attempted++;
       try {
         const address = property.address.replace(/\s+\d+-\d+$/, "").trim();
-        const { latitude, longitude } = await geocode(address, property.neighborhood);
+        const coordinates = await geocode(address, property.neighborhood, property.city, property.locality);
+        if (!coordinates) {
+          summary.skipped++;
+          continue;
+        }
+        const { latitude, longitude } = coordinates;
         if (dryRun) {
           summary.wouldUpdate++;
         } else if (await update(property.uuid, property.address, address, latitude, longitude)) {
@@ -61,7 +75,7 @@ export async function fixPropertyGeocodingData(dryRun: boolean) {
   const { storage } = await import("../storage");
   return repairPropertyGeocoding({
     getPage: (after, limit) => storage.getPropertiesForGeocoding(after, limit),
-    geocode: (address, neighborhood) => geocodeAddress(address, neighborhood, apiKey),
+    geocode: (address, neighborhood, city, locality) => geocodeAddress(address, neighborhood, city, locality, apiKey),
     update: (uuid, expectedAddress, address, latitude, longitude) =>
       storage.updatePropertyAddress(uuid, expectedAddress, address, latitude, longitude),
   }, dryRun);

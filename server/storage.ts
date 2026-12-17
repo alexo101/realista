@@ -240,7 +240,7 @@ export interface IStorage {
   }): Promise<void>;
 
   // Properties
-  getPropertiesForGeocoding(after: string | undefined, limit: number): Promise<Array<Pick<Property, "uuid" | "address" | "neighborhood">>>;
+  getPropertiesForGeocoding(after: string | undefined, limit: number): Promise<Array<Pick<Property, "uuid" | "address" | "neighborhood" | "city" | "locality">>>;
   getProperty(uuid: string): Promise<Property | undefined>;
   getPropertyByUuid(uuid: string): Promise<Property | undefined>;
   getPropertyBySlug(slug: string): Promise<Property | undefined>;
@@ -1983,7 +1983,8 @@ export class DatabaseStorage implements IStorage {
   // Properties
   async getPropertiesForGeocoding(after: string | undefined, limit: number) {
     return db
-      .select({ uuid: properties.uuid, address: properties.address, neighborhood: properties.neighborhood })
+      .select({ uuid: properties.uuid, address: properties.address, neighborhood: properties.neighborhood,
+        city: properties.city, locality: properties.locality })
       .from(properties)
       .where(and(activePropertyAgency, after ? gt(properties.uuid, after) : undefined))
       .orderBy(asc(properties.uuid))

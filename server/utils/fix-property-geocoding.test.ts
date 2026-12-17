@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { repairPropertyGeocoding } from "./fix-property-geocoding";
+import { geocodeAddress, repairPropertyGeocoding } from "./fix-property-geocoding";
 
 test("geocoding repair pages by UUID and reports lookup and update failures", async () => {
   const cursors: Array<string | undefined> = [];
@@ -37,4 +37,18 @@ test("geocoding dry run resolves coordinates without writing", async () => {
     update: async () => assert.fail("dry run must not write"),
   }, true);
   assert.deepEqual(result, { dryRun: true, attempted: 1, updated: 0, failed: 0, skipped: 0, wouldUpdate: 1, failures: [] });
+});
+
+test("geocoding uses the listing locality and skips a partial match", async () => {
+  const result = await repairPropertyGeocoding({
+    getPage: async () => [{ uuid: "a", address: "Calle Mayor 1", neighborhood: "Centro", city: "Madrid", locality: "Madrid" }],
+    geocode: (address, neighborhood, city, locality) => geocodeAddress(address, neighborhood, city, locality, "test", async input => {
+      assert.equal(new URL(String(input)).searchParams.get("address"), "Calle Mayor 1, Centro, Madrid, España");
+      return Response.json({ status: "OK", results: [{ partial_match: true, geometry: { location: { lat: 40, lng: -3 } } }] });
+    }),
+    update: async () => assert.fail("partial matches must not write"),
+  }, false);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.failed, 0);
+  assert.equal(result.updated, 0);
 });
