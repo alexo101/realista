@@ -29,3 +29,13 @@ test("public property DTO hides precise locations and excludes private fields", 
   assert.equal(visible.latitude, property.latitude);
   assert.equal(visible.longitude, property.longitude);
 });
+
+test("hidden map positions vary by listing without retaining precision within the grid cell", () => {
+  const property = { uuid: "a", neighborhood: "Sant Antoni", latitude: 41.378, longitude: 2.163, hideAddress: true };
+  const point = publicPropertyDto(property).approximateLocation!;
+  assert.ok(Math.abs(point.lat - property.latitude) < 0.008);
+  assert.ok(Math.abs(point.lng - property.longitude) < 0.008);
+  assert.deepEqual(point, publicPropertyDto({ ...property, latitude: 41.379, longitude: 2.162 }).approximateLocation);
+  assert.notDeepEqual(point, publicPropertyDto({ ...property, uuid: "b" }).approximateLocation);
+  assert.equal(publicPropertyDto({ ...property, latitude: null }).approximateLocation, undefined);
+});

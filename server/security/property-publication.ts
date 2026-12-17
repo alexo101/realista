@@ -28,5 +28,17 @@ export function publicPropertyDto(property: Partial<Property>) {
     address: showAddress ? property.address : property.neighborhood,
     latitude: showAddress ? property.latitude : null,
     longitude: showAddress ? property.longitude : null,
+    ...(!showAddress && property.uuid && property.latitude != null && property.longitude != null &&
+      Number.isFinite(property.latitude) && Number.isFinite(property.longitude) ? {
+        approximateLocation: approximatePropertyLocation(property.uuid, property.latitude, property.longitude),
+      } : {}),
   };
+}
+
+function approximatePropertyLocation(uuid: string, latitude: number, longitude: number) {
+  const seed = uuid.split("").reduce((hash, char) => Math.imul(hash ^ char.charCodeAt(0), 16777619), 2166136261) >>> 0;
+  const cell = 0.01;
+  const approximate = (coordinate: number, fraction: number) =>
+    Math.round(coordinate / cell) * cell + (fraction / 0xffff - 0.5) * cell * 0.6;
+  return { lat: approximate(latitude, seed & 0xffff), lng: approximate(longitude, seed >>> 16) };
 }
