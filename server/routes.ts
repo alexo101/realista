@@ -7767,7 +7767,7 @@ export async function registerRoutes(app: Express, options?: {
       const parsed = createAbsenceSchema.safeParse(req.body);
       if (!parsed.success) {
         return res.status(400).json({
-          message: parsed.error.errors[0]?.message ?? "Datos inválidos",
+          message: parsed.error.issues[0]?.message ?? "Datos inválidos",
         });
       }
       const request = await storage.createAbsenceRequest({
@@ -7865,7 +7865,7 @@ export async function registerRoutes(app: Express, options?: {
       }
       const parsed = reviewAbsenceSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ message: parsed.error.errors[0]?.message ?? "Datos inválidos" });
+        return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Datos inválidos" });
       }
       const existing = await storage.getAbsenceRequestById(id);
       if (!existing) {

@@ -19,10 +19,10 @@ import { cn } from "@/lib/utils";
 
 const visitRequestSchema = z.object({
   requestedDate: z.date({
-    required_error: "Por favor selecciona una fecha",
+    error: issue => issue.input === undefined ? "Por favor selecciona una fecha" : undefined,
   }),
   requestedTime: z.string({
-    required_error: "Por favor selecciona una hora",
+    error: issue => issue.input === undefined ? "Por favor selecciona una hora" : undefined,
   }).min(1, "La hora es requerida"),
   clientNotes: z.string().optional(),
 });

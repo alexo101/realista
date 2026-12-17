@@ -18,7 +18,7 @@ const optionalHttpUrl = z.string().trim().max(2048).refine(value => !value || !!
 
 export const agencyLinkFields = {
   agencyWebsite: optionalHttpUrl.nullable().optional(),
-  agencySocialMedia: z.record(optionalHttpUrl).nullable().optional(),
+  agencySocialMedia: z.record(z.string(), optionalHttpUrl).nullable().optional(),
 };
 
 export function normalizeLegacyAgencyLinks(draft: Record<string, unknown>) {

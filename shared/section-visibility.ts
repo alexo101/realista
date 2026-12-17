@@ -54,7 +54,7 @@ export const sectionKeySchema = z.enum(SECTION_KEYS);
 
 /** Body accepted by the Super Admin PATCH endpoints: any subset of keys. */
 export const sectionVisibilityPatchSchema = z
-  .record(sectionKeySchema, z.boolean())
+  .partialRecord(sectionKeySchema, z.boolean())
   .refine((value) => Object.keys(value).length > 0, { message: "At least one key is required" });
 
 /** Keeps only known keys with boolean values from whatever is stored. */

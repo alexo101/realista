@@ -23,7 +23,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 // Esquema de validación para el formulario
 const formSchema = z.object({
   profileType: z.enum(["agent", "agency"], {
-    required_error: "Por favor selecciona un tipo de perfil",
+    error: issue => issue.input === undefined ? "Por favor selecciona un tipo de perfil" : undefined,
   }),
   email: z.string()
     .min(1, "El correo electrónico es requerido")
