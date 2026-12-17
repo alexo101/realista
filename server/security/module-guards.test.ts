@@ -104,6 +104,20 @@ test("module restrictions and ownership are enforced on current sessions", {
     assert.equal((await request(deletePath, actor, "DELETE")).status, 204);
     assert.equal((await db.select().from(agencyAgents).where(eq(agencyAgents.id, createdMembership.id))).length, 0);
 
+    const invitePath = "/api/agents/invite";
+    const invitation = { agencyId: String(agency.id), name: "Existing", surname: "Agent", email: unaffiliated.email };
+    assert.equal((await request(invitePath, undefined, "POST", invitation)).status, 401);
+    assert.equal((await request(invitePath, { ...actor, csrf: "" }, "POST", invitation)).status, 403);
+    assert.equal((await request(invitePath, client, "POST", invitation)).status, 403);
+    assert.equal((await request(invitePath, peer, "POST", invitation)).status, 403);
+    assert.equal((await request(invitePath, foreign, "POST", invitation)).status, 403);
+    const adminInvite = await request(invitePath, actor, "POST", { ...invitation, role: "admin" });
+    assert.equal(adminInvite.status, 400);
+    assert.deepEqual(await adminInvite.json(), { message: "Datos de invitación inválidos" });
+    const authorizedInvite = await request(invitePath, actor, "POST", invitation);
+    assert.equal(authorizedInvite.status, 400);
+    assert.deepEqual(await authorizedInvite.json(), { message: "Ya existe un usuario con este correo electrónico" });
+
     const cases = [
       { section: "clients", path: `/api/clients?agentId=${a.id}` },
       { section: "calendar", path: `/api/agents/${a.id}/events` },

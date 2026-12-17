@@ -74,14 +74,22 @@ const agencyMembershipSchema = z.object({
   z.object({ agentEmail: z.string().trim().email().transform(email => email.toLowerCase()) }),
 ]));
 
-async function canManageAgencyMembership(user: NonNullable<Request["user"]>, agencyId: number, grantedRole?: "admin" | "member") {
+const agencyInvitationSchema = z.object({
+  name: z.string().trim().min(1),
+  surname: z.string().trim().min(1),
+  email: z.string().trim().email(),
+  agencyId: z.union([recordId, routeRecordId]),
+  role: z.literal("member").optional(),
+});
+
+async function getManageableAgency(user: NonNullable<Request["user"]>, agencyId: number, grantedRole?: "admin" | "member") {
   const agency = await storage.getAgencyById(agencyId);
-  if (!agency || !await isProfilePublic("agency", agencyId)) return false;
-  if (user.agentType === "super_admin") return true;
-  if (user.agentType === "network_admin" && user.networkId && user.networkId === agency.networkId) return true;
+  if (!agency || !await isProfilePublic("agency", agencyId)) return;
+  if (user.agentType === "super_admin") return agency;
+  if (user.agentType === "network_admin" && user.networkId && user.networkId === agency.networkId) return agency;
   const { agencyId: currentAgency, role } = await storage.getAgentRole(user.id);
-  return (currentAgency === agencyId && role === "admin" && grantedRole !== "admin") ||
-    await isAgencyClaimOwner(user, agencyId);
+  if ((currentAgency === agencyId && role === "admin" && grantedRole !== "admin") ||
+      await isAgencyClaimOwner(user, agencyId)) return agency;
 }
 
 function getPublicBaseUrl(req?: Request): string {
@@ -837,16 +845,6 @@ export async function registerRoutes(app: Express, options?: {
           return res.status(403).json({ message: "La agencia debe aprobarse antes de conceder nuevos accesos" });
         }
       }
-      if (req.method === "POST" && /^\/api\/agents\/invite$/i.test(path)) {
-        let agencyId = Number(req.body?.agencyId);
-        if ((!Number.isSafeInteger(agencyId) || agencyId <= 0) && typeof req.body?.agencyUuid === "string") {
-          const [agency] = await db.select({ id: agencyTable.id }).from(agencyTable).where(eq(agencyTable.uuid, req.body.agencyUuid)).limit(1);
-          agencyId = agency?.id ?? 0;
-        }
-        if (agencyId > 0 && !await isProfilePublic("agency", agencyId)) {
-          return res.status(403).json({ message: "La agencia debe aprobarse antes de conceder nuevos accesos" });
-        }
-      }
       if ((profile && ["GET", "POST"].includes(req.method) && profile[2].toLowerCase() !== "search") || (team && req.method === "GET")) {
         const type = team || profile![1].toLowerCase() === "agencies" ? "agency" : "agent";
         const identifier = decodeURIComponent(team ? team[1] : profile![2]);
@@ -1360,15 +1358,14 @@ export async function registerRoutes(app: Express, options?: {
   });
 
   // Create agent invitation endpoint for team management
-  app.post("/api/agents/invite", requireAuth, async (req, res) => {
+  app.post("/api/agents/invite", requireAuth, requireAgentUser, requireCsrfForStateChange, async (req, res) => {
+    const parsed = agencyInvitationSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Datos de invitación inválidos" });
+    const { name, surname, email, agencyId } = parsed.data;
     try {
-      console.log('Creating agent invitation - Received data:', req.body);
-
-      const { name, surname, email, agencyId } = req.body;
-
-      // Validate required fields
-      if (!agencyId) {
-        return res.status(400).json({ message: "Se requiere ID de agencia" });
+      const agency = await getManageableAgency(req.user!, agencyId, "member");
+      if (!agency) {
+        return res.status(403).json({ message: "No tienes permisos para gestionar esta agencia" });
       }
 
       // Check if email already exists
@@ -1377,12 +1374,6 @@ export async function registerRoutes(app: Express, options?: {
         return res.status(400).json({ 
           message: "Ya existe un usuario con este correo electrónico" 
         });
-      }
-
-      // Get agency information
-      const agency = await storage.getAgencyById(parseInt(agencyId));
-      if (!agency) {
-        return res.status(404).json({ message: "Agencia no encontrada" });
       }
 
       const agencyName = agency.agencyName || 'Realista';
@@ -1394,7 +1385,7 @@ export async function registerRoutes(app: Express, options?: {
           name, 
           surname, 
           agencyName, 
-          parseInt(agencyId),
+          agencyId,
           req.user!.id // invitedBy
         );
         
@@ -4314,7 +4305,7 @@ export async function registerRoutes(app: Express, options?: {
     const membership = parsed.data;
     try {
       const user = req.user!;
-      if (!await canManageAgencyMembership(user, membership.agencyId, membership.role)) {
+      if (!await getManageableAgency(user, membership.agencyId, membership.role)) {
         return res.status(403).json({ message: "No tienes permisos para gestionar esta agencia" });
       }
       const [agent] = await db.select({ id: agentTable.id }).from(agentTable).where(and(
@@ -4349,7 +4340,7 @@ export async function registerRoutes(app: Express, options?: {
         .from(agencyAgentTable)
         .where(target);
       if (!membership?.agencyId) return res.status(404).json({ message: "Afiliación no encontrada" });
-      if (!await canManageAgencyMembership(req.user!, membership.agencyId)) {
+      if (!await getManageableAgency(req.user!, membership.agencyId)) {
         return res.status(403).json({ message: "No tienes permisos para gestionar esta agencia" });
       }
       await storage.deleteAgencyAgent(membership.id, membership.agencyId);
