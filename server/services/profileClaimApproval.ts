@@ -3,6 +3,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { db } from "../db";
 import { adminAuditLogs, agencies, agents, clients, profileClaims } from "@shared/schema";
+import { agencyLinkFields } from "@shared/http-url";
 
 const optionalText = (length: number) => z.string().trim().max(length).nullable().optional();
 export const agentDraftSchema = z.object({
@@ -17,12 +18,11 @@ export const agencyDraftSchema = z.object({
   agencyName: z.string().trim().min(1).max(200).optional(),
   agencyAddress: optionalText(500), agencyDescription: optionalText(5000),
   agencyLogo: optionalText(2048), agencyPhone: optionalText(50), city: optionalText(120),
-  agencyWebsite: optionalText(2048), agencyActiveSince: optionalText(20),
+  ...agencyLinkFields, agencyActiveSince: optionalText(20),
   latitude: z.number().min(-90).max(90).nullable().optional(),
   longitude: z.number().min(-180).max(180).nullable().optional(),
   agencyInfluenceNeighborhoods: z.array(z.string().max(120)).max(100).nullable().optional(),
   agencySupportedLanguages: z.array(z.string().max(80)).max(50).nullable().optional(),
-  agencySocialMedia: z.record(z.string().max(2048)).nullable().optional(),
 }).strict();
 
 export function publicAgentCondition() {

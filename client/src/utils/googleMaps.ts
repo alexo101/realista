@@ -7,64 +7,32 @@ declare global {
   }
 }
 
-let isGoogleMapsLoaded = false;
-let isGoogleMapsLoading = false;
-const callbacks: (() => void)[] = [];
+let mapsLoad: Promise<void> | undefined;
 
-export async function loadGoogleMaps(): Promise<void> {
-  return new Promise(async (resolve, reject) => {
-    // If already loaded, resolve immediately
-    if (isGoogleMapsLoaded && window.google && window.google.maps) {
-      resolve();
-      return;
-    }
+export async function fetchBrowserMapsKey(): Promise<string> {
+  const response = await fetch("/api/maps-config");
+  if (!response.ok) throw new Error("Google Maps browser key not available");
+  const { apiKey } = await response.json();
+  return apiKey;
+}
 
-    // Add callback to the queue
-    callbacks.push(resolve);
-
-    // If already loading, don't load again
-    if (isGoogleMapsLoading) {
-      return;
-    }
-
-    isGoogleMapsLoading = true;
-
-    try {
-      // Get API key from backend
-      const response = await fetch('/api/maps-config');
-      const config = await response.json();
-      
-      if (!config.apiKey) {
-        reject(new Error('Google Maps API key not available'));
-        return;
-      }
-
-      // Create the callback function
-      window.initGoogleMaps = () => {
-        isGoogleMapsLoaded = true;
-        isGoogleMapsLoading = false;
-        
-        // Execute all pending callbacks
-        callbacks.forEach(callback => callback());
-        callbacks.length = 0;
-      };
-
-      // Create script element with Places library (v=beta required for PlaceAutocompleteElement)
-      const script = document.createElement('script');
-      script.src = `https://maps.googleapis.com/maps/api/js?key=${config.apiKey}&libraries=places,geometry&v=beta&callback=initGoogleMaps`;
-      script.async = true;
-      script.defer = true;
-      script.onerror = () => {
-        isGoogleMapsLoading = false;
-        reject(new Error('Failed to load Google Maps API'));
-      };
-
-      document.head.appendChild(script);
-    } catch (error) {
-      isGoogleMapsLoading = false;
-      reject(error);
-    }
+export function loadGoogleMaps(): Promise<void> {
+  mapsLoad ??= fetchBrowserMapsKey().then(apiKey => new Promise<void>((resolve, reject) => {
+    window.initGoogleMaps = resolve;
+    const script = document.createElement("script");
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=places,geometry&v=beta&callback=initGoogleMaps`;
+    script.async = true;
+    script.defer = true;
+    script.onerror = () => {
+      script.remove();
+      reject(new Error("Failed to load Google Maps API"));
+    };
+    document.head.appendChild(script);
+  })).catch(error => {
+    mapsLoad = undefined;
+    throw error;
   });
+  return mapsLoad;
 }
 
 export function createCustomMarker(

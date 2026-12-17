@@ -1,6 +1,8 @@
 import { db, pool } from "./db";
 import { cache } from "./cache";
 import { debugLog } from "./debugLog";
+import { publicPropertyCondition } from "./security/property-publication";
+import { maxPropertyDocuments } from "./security/property-documents";
 import { publicAgentCondition, publicAgencyCondition } from "./services/profileClaimApproval";
 import {
   asc,
@@ -447,7 +449,7 @@ export interface IStorage {
   deletePropertyPayment(id: number): Promise<void>;
   
   getPropertyDocuments(propertyUuid: string): Promise<PropertyDocument[]>;
-  createPropertyDocument(doc: InsertPropertyDocument): Promise<PropertyDocument>;
+  createPropertyDocument(doc: InsertPropertyDocument): Promise<PropertyDocument | undefined>;
   deletePropertyDocument(id: number): Promise<PropertyDocument | undefined>;
   
   getPropertyIncidents(propertyUuid: string): Promise<PropertyIncident[]>;
@@ -2036,6 +2038,9 @@ export class DatabaseStorage implements IStorage {
           reference: properties.reference,
           title: properties.title,
           address: properties.address,
+          hideAddress: properties.hideAddress,
+          latitude: properties.latitude,
+          longitude: properties.longitude,
           neighborhood: properties.neighborhood,
           type: properties.type,
           operationType: properties.operationType,
@@ -2059,7 +2064,7 @@ export class DatabaseStorage implements IStorage {
           availabilityDate: properties.availabilityDate,
         })
         .from(properties)
-        .where(and(eq(properties.isActive, true), activePropertyAgency))
+        .where(and(publicPropertyCondition, activePropertyAgency))
         .orderBy(desc(properties.viewCount));
 
       // Si se especifica un tipo de operación, añadir el filtro
@@ -2069,7 +2074,7 @@ export class DatabaseStorage implements IStorage {
         );
         query = query.where(
           and(
-            eq(properties.isActive, true),
+            publicPropertyCondition,
             activePropertyAgency,
             eq(properties.operationType, operationType)
           )
@@ -2130,7 +2135,7 @@ export class DatabaseStorage implements IStorage {
     const result = await db
       .select()
       .from(properties)
-      .where(and(eq(properties.agentId, agentId), eq(properties.isActive, true), activePropertyAgency))
+      .where(and(eq(properties.agentId, agentId), publicPropertyCondition, activePropertyAgency))
       .orderBy(sql`${properties.createdAt} DESC`);
 
     console.log(`Found ${result.length} active properties for agent ID: ${agentId}`);
@@ -2233,13 +2238,13 @@ export class DatabaseStorage implements IStorage {
       if (agentIds.length > 0) {
         whereCondition = and(
           sql`(${properties.agencyId} = ${agencyId} OR ${properties.agentId} IN (${sql.join(agentIds.map(id => sql`${id}`), sql`, `)}))`,
-          eq(properties.isActive, true),
+          publicPropertyCondition,
           activePropertyAgency
         );
       } else {
         whereCondition = and(
           eq(properties.agencyId, agencyId),
-          eq(properties.isActive, true)
+          publicPropertyCondition
         );
       }
 
@@ -2303,8 +2308,7 @@ export class DatabaseStorage implements IStorage {
     // Collect all WHERE conditions
     const whereConditions = [];
     
-    // Always filter by isActive = true for public-facing searches
-    whereConditions.push(eq(properties.isActive, true));
+    whereConditions.push(publicPropertyCondition);
     whereConditions.push(activePropertyAgency);
 
     // Aplicar filtros si están definidos
@@ -2422,9 +2426,8 @@ export class DatabaseStorage implements IStorage {
       reference: properties.reference,
       address: properties.address,
       hideAddress: properties.hideAddress,
-      escalera: properties.escalera,
-      planta: properties.planta,
-      puerta: properties.puerta,
+      latitude: properties.latitude,
+      longitude: properties.longitude,
       type: properties.type,
       operationType: properties.operationType,
       housingType: properties.housingType,
@@ -3574,6 +3577,7 @@ export class DatabaseStorage implements IStorage {
         description: properties.description,
         price: properties.price,
         address: properties.address,
+        hideAddress: properties.hideAddress,
         neighborhood: properties.neighborhood,
         superficie: properties.superficie,
         bedrooms: properties.bedrooms,
@@ -3596,7 +3600,7 @@ export class DatabaseStorage implements IStorage {
       })
       .from(clientFavoriteProperties)
       .innerJoin(properties, eq(clientFavoriteProperties.propertyUuid, properties.uuid))
-      .where(and(eq(clientFavoriteProperties.clientId, clientId), activePropertyAgency, or(isNull(properties.moderationRevision), eq(properties.isActive, true))));
+      .where(and(eq(clientFavoriteProperties.clientId, clientId), activePropertyAgency, publicPropertyCondition));
 
     return favorites;
   }
@@ -4720,9 +4724,15 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(propertyDocuments).where(eq(propertyDocuments.propertyUuid, propertyUuid)).orderBy(desc(propertyDocuments.createdAt));
   }
 
-  async createPropertyDocument(doc: InsertPropertyDocument): Promise<PropertyDocument> {
-    const [created] = await db.insert(propertyDocuments).values(doc).returning();
-    return created;
+  async createPropertyDocument(doc: InsertPropertyDocument): Promise<PropertyDocument | undefined> {
+    return db.transaction(async tx => {
+      await tx.select({ uuid: properties.uuid }).from(properties).where(eq(properties.uuid, doc.propertyUuid)).for("update");
+      const [count] = await tx.select({ total: sql<number>`count(*)::int` })
+        .from(propertyDocuments).where(eq(propertyDocuments.propertyUuid, doc.propertyUuid));
+      if (count.total >= maxPropertyDocuments) return;
+      const [created] = await tx.insert(propertyDocuments).values(doc).returning();
+      return created;
+    });
   }
 
   async deletePropertyDocument(id: number): Promise<PropertyDocument | undefined> {

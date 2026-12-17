@@ -118,6 +118,44 @@ test("module restrictions and ownership are enforced on current sessions", {
     assert.equal(authorizedInvite.status, 400);
     assert.deepEqual(await authorizedInvite.json(), { message: "Ya existe un usuario con este correo electrónico" });
 
+    for (const suffix of [
+      "agents", `agents/${a.uuid}/status`, `agents/status?agentIds=${a.id}`,
+      "agencies", `agencies/${agency.uuid}/status`, `agencies/status?agencyIds=${agency.id}`,
+      "properties", `properties/${ownProperty.uuid}/status`, `properties/batch?propertyIds=${ownProperty.uuid}`,
+    ]) {
+      const path = `/api/clients/${ownClient.id}/favorites/${suffix}`;
+      assert.equal((await request(path)).status, 401, suffix);
+      assert.equal((await request(path, actor)).status, 403, suffix);
+      assert.equal((await request(path.replace(`/${ownClient.id}/`, `/${foreignClient.id}/`), client)).status, 403, suffix);
+      assert.equal((await request(path, client)).status, 200, suffix);
+    }
+
+    for (const identifier of [ownProperty.uuid, ownProperty.slug]) {
+      const detail = `/api/properties/${identifier}`;
+      const publicResponse = await request(detail);
+      assert.equal(publicResponse.status, 200);
+      const publicListing = await publicResponse.json();
+      assert.equal(publicListing.address, ownProperty.neighborhood);
+      assert.equal(publicListing.moderationStatus, undefined);
+      const managerResponse = await request(detail, actor);
+      assert.equal(managerResponse.headers.get("cache-control"), "private, no-store");
+      assert.equal((await managerResponse.json()).address, ownProperty.address);
+    }
+    const detail = `/api/properties/${ownProperty.uuid}`;
+    await db.update(properties).set({ isDraft: true }).where(eq(properties.uuid, ownProperty.uuid));
+    assert.equal((await request(detail)).status, 404);
+    assert.equal((await request(detail, actor)).status, 200);
+    const publicList = await (await request(`/api/properties?agentId=${a.id}`)).json() as Array<{ uuid: string }>;
+    assert.ok(!publicList.some(property => property.uuid === ownProperty.uuid));
+    await db.update(properties).set({ isDraft: false }).where(eq(properties.uuid, ownProperty.uuid));
+
+    assert.equal((await request("/api/generate-description", undefined, "POST", {})).status, 401);
+    assert.equal((await request("/api/generate-description", client, "POST", {})).status, 403);
+    assert.equal((await request("/api/generate-description", actor, "POST", { neighborhood: "x".repeat(161) })).status, 400);
+    assert.equal((await request("/api/admin/fix-geocoding", undefined, "POST")).status, 401);
+    assert.equal((await request("/api/admin/fix-geocoding", actor, "POST")).status, 403);
+    assert.equal((await request("/api/admin/fix-geocoding", { ...admin, csrf: "" }, "POST")).status, 403);
+
     const cases = [
       { section: "clients", path: `/api/clients?agentId=${a.id}` },
       { section: "calendar", path: `/api/agents/${a.id}/events` },
@@ -256,6 +294,16 @@ test("module restrictions and ownership are enforced on current sessions", {
     assert.equal((await request(`/api/properties/${ownProperty.uuid}/documents`, actor)).status, 200);
     assert.equal((await request(`/api/properties/${ownProperty.uuid}/documents/${document.id}`, foreign, "DELETE")).status, 403);
     assert.equal((await request(`/property-documents/${tag}.pdf`, foreign)).status, 403);
+    const upload = (files: Blob[]) => {
+      const form = new FormData();
+      for (const file of files) form.append("document", file);
+      return fetch(base + "/api/property-documents/upload-direct", {
+        method: "POST", headers: { cookie: actor.cookie, "x-csrf-token": actor.csrf }, body: form,
+      });
+    };
+    const invalidPdf = new Blob(["not a PDF"], { type: "application/pdf" });
+    assert.equal((await upload([invalidPdf])).status, 415);
+    assert.equal((await upload([invalidPdf, invalidPdf])).status, 400);
     assert.equal((await request(`/api/incidents/${incident.id}/updates`, actor)).status, 200);
     assert.equal((await request(`/api/incidents/${incident.id}/updates`, foreign)).status, 403);
     await db.update(agents).set({ sectionVisibility: { propertyManager: false } }).where(eq(agents.id, a.id));

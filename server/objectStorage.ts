@@ -95,7 +95,7 @@ export class ObjectStorageService {
   }
 
   // Downloads an object to the response.
-  async downloadObject(file: File, res: Response, cacheTtlSec: number = 3600) {
+  async downloadObject(file: File, res: Response, cacheTtlSec: number = 3600, attachment = false) {
     try {
       // Get file metadata
       const [metadata] = await file.getMetadata();
@@ -104,11 +104,15 @@ export class ObjectStorageService {
       const isPublic = aclPolicy?.visibility === "public";
       // Set appropriate headers
       res.set({
-        "Content-Type": metadata.contentType || "application/octet-stream",
+        "Content-Type": attachment ? "application/octet-stream" : metadata.contentType || "application/octet-stream",
         "Content-Length": metadata.size,
         "Cache-Control": cacheTtlSec <= 0 ? "private, no-store" : `${
           isPublic ? "public" : "private"
         }, max-age=${cacheTtlSec}`,
+      });
+      if (attachment) res.set({
+        "Content-Disposition": "attachment",
+        "X-Content-Type-Options": "nosniff",
       });
 
       // Stream the file to the response
@@ -185,7 +189,7 @@ export class ObjectStorageService {
     return `/property-images/${imageId}`;
   }
 
-  async uploadDocumentDirect(fileBuffer: Buffer, fileName: string, mimeType: string): Promise<string> {
+  async uploadDocumentDirect(fileBuffer: Buffer, extension: "pdf" | "png" | "jpg"): Promise<string> {
     const publicObjectPaths = this.getPublicObjectSearchPaths();
     if (!publicObjectPaths || publicObjectPaths.length === 0) {
       throw new Error(
@@ -196,7 +200,7 @@ export class ObjectStorageService {
 
     const publicObjectDir = publicObjectPaths[0];
     const docId = randomUUID();
-    const ext = fileName.includes('.') ? fileName.substring(fileName.lastIndexOf('.')) : '';
+    const ext = `.${extension}`;
     const fullPath = `${publicObjectDir}/property-documents/${docId}${ext}`;
     const { bucketName, objectName } = parseObjectPath(fullPath);
 
@@ -205,7 +209,8 @@ export class ObjectStorageService {
 
     await file.save(fileBuffer, {
       metadata: {
-        contentType: mimeType,
+        contentType: "application/octet-stream",
+        contentDisposition: "attachment",
       },
     });
 

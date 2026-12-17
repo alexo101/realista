@@ -95,14 +95,19 @@ export function PropertyDocumentsPanel({ propertyUuid, className }: PropertyDocu
       if (!uploadRes.ok) throw new Error("Upload failed");
       const { fileUrl, fileSize } = await uploadRes.json();
 
-      return apiRequest("POST", `/api/properties/${propertyUuid}/documents`, {
-        propertyUuid,
-        documentType: data.documentType,
-        fileName: data.fileName,
-        fileUrl,
-        fileSize: fileSize || "N/A",
-        uploadDate: new Date().toISOString().split("T")[0],
-      });
+      try {
+        return await apiRequest("POST", `/api/properties/${propertyUuid}/documents`, {
+          propertyUuid,
+          documentType: data.documentType,
+          fileName: data.fileName,
+          fileUrl,
+          fileSize: fileSize || "N/A",
+          uploadDate: new Date().toISOString().split("T")[0],
+        });
+      } catch (error) {
+        await apiRequest("POST", "/api/property-documents/abandon", { fileUrl }).catch(() => {});
+        throw error;
+      }
     },
     onSuccess: () => {
       setDocumentUploading(false);

@@ -1,3 +1,4 @@
+import { isPublicProperty } from "./property-publication";
 import type { Express, Request, Response, NextFunction } from "express";
 import { and, eq, sql } from "drizzle-orm";
 import {
@@ -116,8 +117,7 @@ export function installModuleGuards(app: Express): void {
         const canReferenceProperty = async (uuid: string) => {
           if (await canProperty(uuid)) return true;
           const property = await storage.getPropertyByUuid(uuid);
-          return !!property && !property.isDraft && property.isActive &&
-            (!property.moderationRevision || property.moderationStatus === "approved");
+          return !!property && isPublicProperty(property);
         };
         const resolveAgent = async (identifier: string) => {
           if (/^\d+$/.test(identifier)) return Number(identifier);
@@ -211,8 +211,7 @@ export function installModuleGuards(app: Express): void {
           if (!user.isClient || Number(req.body?.clientId) !== user.id) return deny();
           const uuid = String(req.body?.propertyUuid || req.body?.propertyId || "");
           const property = await storage.getPropertyByUuid(uuid);
-          if (!property || !property.agentId || property.isDraft || !property.isActive ||
-              (property.moderationRevision && property.moderationStatus !== "approved") ||
+          if (!property || !property.agentId || !isPublicProperty(property) ||
               Number(req.body?.agentId) !== property.agentId) return deny();
           req.body.propertyUuid = property.uuid;
         }
