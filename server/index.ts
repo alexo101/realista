@@ -10,12 +10,18 @@ import { ensureSuperAdminUser } from "./bootstrap/superAdmin";
 import { migrateLegacyPlaintextPasswords } from "./bootstrap/passwordMigration";
 import { getRobotsTxt, getSitemapXml } from "./crawlability";
 import { isHotPathDebugEnabled } from "./debugLog";
+import { sessionCookieName, sessionCookieOptions } from "./security/session-security";
 
 const app = express();
 
-// Now apply JSON middleware for all other routes
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: false, limit: '50mb' }));
+const parseJson = express.json({ limit: "1mb" });
+const parseProfileImageJson = express.json({ limit: "8mb" });
+app.use((req, res, next) => {
+  const clientAvatar = req.method === "PUT" && /^\/api\/clients\/\d+\/profile\/?$/i.test(req.path);
+  const agencyLogo = req.method === "PATCH" && /^\/api\/(?:admin\/)?agencies\/\d+\/?$/i.test(req.path);
+  (clientAvatar || agencyLogo ? parseProfileImageJson : parseJson)(req, res, next);
+});
+app.use(express.urlencoded({ extended: false, limit: "1mb" }));
 
 const allowedOrigins = new Set<string>();
 if (process.env.PUBLIC_BASE_URL) {
@@ -85,6 +91,7 @@ if (!sessionSecret) {
 }
 
 app.use(session({
+  name: sessionCookieName,
   store: new PgSession({
     pool: pool as any,
     tableName: 'session',
@@ -95,9 +102,7 @@ app.use(session({
   saveUninitialized: false,
   proxy: isProduction, // Trust the reverse proxy in production
   cookie: {
-    secure: isProduction, // Require HTTPS in production
-    httpOnly: true,
-    sameSite: isProduction ? 'strict' : 'lax', // Strict in production for CSRF protection
+    ...sessionCookieOptions(isProduction),
     maxAge: 24 * 60 * 60 * 1000 // 24 hours
   }
 }));

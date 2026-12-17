@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { geocodeAddresses, GeocodingResult, getFallbackCoordinates } from '../utils/geocoding';
 import { loadGoogleMaps } from '../utils/googleMaps';
@@ -97,7 +98,7 @@ export default function GoogleMapsNeighborhoodMap({
     }
 
     try {
-      const response = await fetch(`/api/clients/favorites/properties/${propertyUuid}`, {
+      const response = await sessionFetch(`/api/clients/favorites/properties/${propertyUuid}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

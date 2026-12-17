@@ -85,7 +85,7 @@ export function PropertyResults({ results, showSkeleton }: PropertyResultsProps)
 
       // apiRequest already returns parsed JSON, no need to call .json() again
       return await apiRequest("POST", `/api/clients/favorites/properties/${propertyUuid}`, {
-        clientId: user.id
+        clientId: user.id, favorite: !favoriteStatuses[propertyUuid]
       });
     },
     onSuccess: (data, propertyUuid) => {

@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,7 +38,7 @@ export function ClaimSupportDialog({ target, onClose, defaultName = "" }: Props)
     if (!target) return;
     setSending(true);
     try {
-      const res = await fetch("/api/claims/support", {
+      const res = await sessionFetch("/api/claims/support", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },

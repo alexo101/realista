@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { sessionFetch, apiRequest } from "@/lib/queryClient";
 import { useUser } from "@/contexts/user-context";
 import { Eye, EyeOff } from "lucide-react";
 
@@ -110,7 +110,7 @@ export function ClientAuthModal({ isOpen, onClose, onSuccess }: ClientAuthModalP
         notes: "Cliente registrado desde aplicación de propiedad",
       };
 
-      const response = await fetch("/api/clients/register", {
+      const response = await sessionFetch("/api/clients/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(clientData),
@@ -118,6 +118,7 @@ export function ClientAuthModal({ isOpen, onClose, onSuccess }: ClientAuthModalP
 
       if (response.ok) {
         const userData = await response.json();
+        if (userData.csrfToken) localStorage.setItem("csrfToken", userData.csrfToken);
         setUser(userData);
         toast({
           title: "¡Cuenta creada con éxito!",
@@ -153,6 +154,7 @@ export function ClientAuthModal({ isOpen, onClose, onSuccess }: ClientAuthModalP
     setIsSubmitting(true);
     try {
       const userData = await apiRequest("POST", "/api/auth/login", { email, password });
+      if (userData.csrfToken) localStorage.setItem("csrfToken", userData.csrfToken);
       setUser(userData);
       toast({
         title: "¡Bienvenido de nuevo!",

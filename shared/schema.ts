@@ -657,7 +657,9 @@ export const clientFavoriteAgents = pgTable("client_favorite_agents", {
   clientId: integer("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
   agentId: integer("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, table => ({
+  pairUnique: uniqueIndex("client_favorite_agents_pair_idx").on(table.clientId, table.agentId),
+}));
 
 export const insertClientFavoriteAgentSchema = createInsertSchema(clientFavoriteAgents).omit({
   id: true,
@@ -672,7 +674,9 @@ export const clientFavoriteAgencies = pgTable("client_favorite_agencies", {
   clientId: integer("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
   agencyId: integer("agency_id").notNull().references(() => agencies.id, { onDelete: "cascade" }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, table => ({
+  pairUnique: uniqueIndex("client_favorite_agencies_pair_idx").on(table.clientId, table.agencyId),
+}));
 
 export const insertClientFavoriteAgencySchema = createInsertSchema(clientFavoriteAgencies).omit({
   id: true,
@@ -687,7 +691,9 @@ export const clientFavoriteProperties = pgTable("client_favorite_properties", {
   clientId: integer("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
   propertyUuid: uuid("property_uuid").notNull().references(() => properties.uuid, { onDelete: "cascade" }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, table => ({
+  pairUnique: uniqueIndex("client_favorite_properties_pair_idx").on(table.clientId, table.propertyUuid),
+}));
 
 export const insertClientFavoritePropertySchema = createInsertSchema(clientFavoriteProperties).omit({
   id: true,

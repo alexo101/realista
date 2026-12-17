@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 // Geocoding utilities for address to coordinates conversion using Google Maps API
 
 export interface GeocodingResult {
@@ -33,7 +34,7 @@ export async function geocodeAddress(address: string, neighborhood?: string): Pr
 
   try {
     // Make API call through our backend to avoid exposing the API key
-    const response = await fetch('/api/geocode', {
+    const response = await sessionFetch('/api/geocode', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -69,8 +70,8 @@ export async function geocodeAddress(address: string, neighborhood?: string): Pr
 }
 
 // Batch geocode multiple addresses
-export async function geocodeAddresses(addresses: Array<{ address: string; neighborhood?: string; id: string | number }>): Promise<Map<string | number, GeocodingResult>> {
-  const results = new Map<string | number, GeocodingResult>();
+export async function geocodeAddresses<Id extends string | number>(addresses: Array<{ address: string; neighborhood?: string; id: Id }>): Promise<Map<Id, GeocodingResult>> {
+  const results = new Map<Id, GeocodingResult>();
   
   // Process addresses sequentially to avoid rate limiting
   for (const item of addresses) {

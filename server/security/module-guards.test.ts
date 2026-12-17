@@ -84,6 +84,18 @@ test("module restrictions and ownership are enforced on current sessions", {
       assert.ok(!(key in favoriteAgents[0]), `favorite response must not contain ${key}`);
     }
 
+    const favoriteWrite = `/api/clients/favorites/agents/${a.uuid}`;
+    assert.equal((await request(favoriteWrite, undefined, "POST", { favorite: true })).status, 401);
+    assert.equal((await request(favoriteWrite, { ...client, csrf: "" }, "POST", { favorite: true })).status, 403);
+    assert.equal((await request(favoriteWrite, client, "POST", { favorite: true, clientId: foreignClient.id })).status, 403);
+    assert.equal((await (await request(favoriteWrite, client, "POST", { favorite: false })).json()).isFavorite, false);
+    await Promise.all([true, true].map(async favorite => {
+      const response = await request(favoriteWrite, client, "POST", { favorite });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).isFavorite, true);
+    }));
+    assert.equal((await (await request(favoriteAgentsPath, client)).json()).length, 1);
+
     const membershipPath = "/api/agency-agents";
     const membership = { agencyId: agency.id, agentId: unaffiliated.id, role: "member" };
     assert.equal((await request(membershipPath, undefined, "POST", membership)).status, 401);

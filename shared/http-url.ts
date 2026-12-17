@@ -22,12 +22,13 @@ export const agencyLinkFields = {
 };
 
 export function normalizeLegacyAgencyLinks(draft: Record<string, unknown>) {
+  const bareDomain = new RegExp(String.raw`^(?:[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}-]*[\p{L}\p{N}\p{M}])?[.。．｡])+[\p{L}][\p{L}\p{N}\p{M}-]+(?::\d+)?(?:[/?#]|$)`, "u");
   function normalize(value: unknown) {
     if (typeof value !== "string") return;
     const trimmed = value.trim();
     if (trimmed.length > 2048) return;
     if (!trimmed || httpUrl(trimmed)) return trimmed;
-    if (!/^(?:[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}-]*[\p{L}\p{N}\p{M}])?[.。．｡])+[\p{L}][\p{L}\p{N}\p{M}-]+(?::\d+)?(?:[/?#]|$)/u.test(trimmed)) return;
+    if (!bareDomain.test(trimmed)) return;
     const prefixed = `https://${trimmed}`;
     if (httpUrl(prefixed)) return prefixed;
   }

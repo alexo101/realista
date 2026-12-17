@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -60,7 +61,7 @@ export function PropertyVisitRequest({ propertyId, agentId }: PropertyVisitReque
         throw new Error("Debes estar logueado como cliente para solicitar una visita");
       }
 
-      const response = await fetch("/api/property-visit-requests", {
+      const response = await sessionFetch("/api/property-visit-requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

@@ -13,18 +13,23 @@ async function throwIfResNotOk(res: Response) {
   }
 }
 
+export function sessionFetch(url: string, options: RequestInit): Promise<Response> {
+  const csrfToken = typeof window !== "undefined" ? localStorage.getItem("csrfToken") : null;
+  const headers = new Headers(options.headers);
+  if (csrfToken && /^\/api\//.test(url) && /^(POST|PUT|PATCH|DELETE)$/i.test(options.method ?? "")) {
+    headers.set("X-CSRF-Token", csrfToken);
+  }
+  return fetch(url, { ...options, headers });
+}
+
 export async function apiRequest(
   method: string,
   url: string,
   data?: unknown | undefined,
 ): Promise<any> {
-  const csrfToken = typeof window !== "undefined" ? localStorage.getItem("csrfToken") : null;
   const headers: Record<string, string> = data ? { "Content-Type": "application/json" } : {};
-  if (csrfToken) {
-    headers["X-CSRF-Token"] = csrfToken;
-  }
 
-  const res = await fetch(url, {
+  const res = await sessionFetch(url, {
     method,
     headers,
     body: data ? JSON.stringify(data) : undefined,
@@ -41,7 +46,11 @@ export async function apiRequest(
   // Parse JSON for responses with content
   const contentType = res.headers.get('content-type');
   if (contentType && contentType.includes('application/json')) {
-    return await res.json();
+    const payload = await res.json();
+    if (typeof window !== "undefined" && url.startsWith("/api/auth/") && typeof payload?.csrfToken === "string") {
+      localStorage.setItem("csrfToken", payload.csrfToken);
+    }
+    return payload;
   }
 
   // API routes must return JSON (or empty). HTML 200 from a SPA fallback

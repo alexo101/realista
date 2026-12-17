@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { sessionFetch, queryClient, apiRequest } from "@/lib/queryClient";
 import {
   Card,
   CardContent,
@@ -454,7 +454,7 @@ export function ReviewManagement({ userId, userType }: { userId: number, userTyp
   // Mutación para responder a una reseña
   const respondMutation = useMutation({
     mutationFn: async ({ id, response }: { id: number; response: string }) => {
-      const res = await fetch(`/api/reviews/${id}/respond`, {
+      const res = await sessionFetch(`/api/reviews/${id}/respond`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ response }),
@@ -485,7 +485,7 @@ export function ReviewManagement({ userId, userType }: { userId: number, userTyp
   // Mutación para destacar/quitar destaque de una reseña
   const pinMutation = useMutation({
     mutationFn: async ({ id, pinned }: { id: number; pinned: boolean }) => {
-      const res = await fetch(`/api/reviews/${id}/pin`, {
+      const res = await sessionFetch(`/api/reviews/${id}/pin`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pinned }),

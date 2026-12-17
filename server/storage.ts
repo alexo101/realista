@@ -231,7 +231,6 @@ export interface IStorage {
   updateAgency(id: number, agency: Partial<InsertAgency>): Promise<Agency>; // Actualizar una agencia existente
 
   // Agency Agents
-  getAgencyAgents(agencyId: number): Promise<User[]>;
   deleteAgencyAgent(id: number, agencyId: number): Promise<void>;
   removeAgentCompletelyFromPlatform(params: {
     agencyId: number;
@@ -241,20 +240,17 @@ export interface IStorage {
   }): Promise<void>;
 
   // Properties
-  getProperties(): Promise<Property[]>;
+  getPropertiesForGeocoding(after: string | undefined, limit: number): Promise<Array<Pick<Property, "uuid" | "address" | "neighborhood">>>;
   getProperty(uuid: string): Promise<Property | undefined>;
   getPropertyByUuid(uuid: string): Promise<Property | undefined>;
   getPropertyBySlug(slug: string): Promise<Property | undefined>;
-  getMostViewedProperties(limit?: number, operationType?: string): Promise<Property[]>;
   getPropertiesByAgent(agentId: number): Promise<Property[]>;
   getPropertyByClientId(clientId: number): Promise<Property | undefined>;
-  getAllPropertiesByAgent(agentId: number, limit?: number, offset?: number): Promise<Property[]>;
   getPropertiesByAgency(agencyId: number): Promise<Property[]>;
   getActivePropertiesCount(agencyId: number): Promise<number>;
-  searchProperties(filters: any): Promise<Property[]>;
   createProperty(property: InsertProperty): Promise<Property>;
   updateProperty(uuid: string, property: InsertProperty): Promise<Property>;
-  updatePropertyAddress(uuid: string, address: string, lat?: number, lng?: number): Promise<Property>;
+  updatePropertyAddress(uuid: string, address: string, latitude: number, longitude: number): Promise<void>;
   deleteProperty(uuid: string): Promise<void>;
   togglePropertyStatus(uuid: string, isActive: boolean): Promise<Property>;
   incrementPropertyViewCount(uuid: string): Promise<number>;
@@ -339,19 +335,17 @@ export interface IStorage {
   getFavoriteAgentsByClient(clientId: number): Promise<Array<Pick<User,
     "id" | "slug" | "name" | "surname" | "avatar" | "yearsOfExperience" | "influenceNeighborhoods" | "description" | "languagesSpoken"
   >>>;
-  toggleFavoriteAgent(clientId: number, agentId: number): Promise<boolean>;
+  toggleFavoriteAgent(clientId: number, agentId: number, favorite?: boolean): Promise<boolean>;
   isFavoriteAgent(clientId: number, agentId: number): Promise<boolean>;
   getBatchFavoriteAgentStatus(clientId: number, agentIds: number[]): Promise<{ [key: number]: boolean }>;
 
   // Client favorite agencies
-  getFavoriteAgenciesByClient(clientId: number): Promise<User[]>;
-  toggleFavoriteAgency(clientId: number, agencyId: number): Promise<boolean>;
+  toggleFavoriteAgency(clientId: number, agencyId: number, favorite?: boolean): Promise<boolean>;
   isFavoriteAgency(clientId: number, agencyId: number): Promise<boolean>;
   getBatchFavoriteAgencyStatus(clientId: number, agencyIds: number[]): Promise<{ [key: number]: boolean }>;
 
   // Client favorite properties
-  getFavoritePropertiesByClient(clientId: number): Promise<Property[]>;
-  toggleFavoriteProperty(clientId: number, propertyUuid: string): Promise<boolean>;
+  toggleFavoriteProperty(clientId: number, propertyUuid: string, favorite?: boolean): Promise<boolean>;
   isFavoriteProperty(clientId: number, propertyUuid: string): Promise<boolean>;
   getBatchFavoritePropertyStatus(clientId: number, propertyUuids: string[]): Promise<{ [key: string]: boolean }>;
 
@@ -588,7 +582,7 @@ export interface IStorage {
     pageSize?: number;
   }): Promise<{
     users: Array<{ id: number; name: string | null; email: string; role: string; status: string; kind: "agent" | "client" }>;
-    listings: Array<{ uuid: string; title: string; moderationStatus: string; city: string | null; agencyName: string | null; agentName: string | null }>;
+    listings: Array<{ uuid: string; title: string | null; moderationStatus: string; city: string | null; agencyName: string | null; agentName: string | null }>;
     agencies: Array<{ id: number; agencyName: string; city: string | null }>;
   }>;
 }
@@ -898,7 +892,7 @@ export class DatabaseStorage implements IStorage {
       }
 
       // Build the query with all conditions combined
-      let dbQuery = db.select().from(agents);
+      let dbQuery = db.select().from(agents).$dynamic();
       
       if (conditions.length > 0) {
         dbQuery = dbQuery.where(and(...conditions));
@@ -1053,7 +1047,7 @@ export class DatabaseStorage implements IStorage {
       }
 
       // Build the query with all conditions combined
-      let dbQuery = db.select().from(agencies);
+      let dbQuery = db.select().from(agencies).$dynamic();
       
       if (conditions.length > 0) {
         dbQuery = dbQuery.where(and(...conditions));
@@ -1220,7 +1214,7 @@ export class DatabaseStorage implements IStorage {
     let agencyName = null;
     let agencyId = null;
     let agencySlug = null;
-    let networkInfo: { networkId: number; networkName: string; networkSlug: string; networkLogo: string | null } | null = null;
+    let networkInfo: { networkId: number; networkName: string; networkSlug: string | null; networkLogo: string | null } | null = null;
     
     const [agencyRelationship] = await db
       .select({
@@ -1414,7 +1408,7 @@ export class DatabaseStorage implements IStorage {
     }
 
     // Get network information if agency belongs to a network
-    let networkInfo: { networkId: number; networkName: string; networkSlug: string; networkLogo: string | null } | null = null;
+    let networkInfo: { networkId: number; networkName: string; networkSlug: string | null; networkLogo: string | null } | null = null;
     if (agency.networkId) {
       const [network] = await db
         .select({
@@ -1599,7 +1593,7 @@ export class DatabaseStorage implements IStorage {
           .where(
             and(
               eq(reviews.targetId, currentReview.targetId),
-              eq(reviews.targetType, currentReview.targetType),
+              currentReview.targetType === null ? isNull(reviews.targetType) : eq(reviews.targetType, currentReview.targetType),
               not(eq(reviews.id, reviewId))
             )
           );
@@ -1815,7 +1809,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Agency Agents
-  async getAgencyAgents(agencyId: number): Promise<User[]> {
+  async getAgencyAgents(agencyId: number) {
     try {
       if (!await this.getAgencyById(agencyId)) return [];
       console.log(`Buscando agentes con agencyId = ${agencyId}`);
@@ -1987,17 +1981,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Properties
-  async getProperties(limit: number = 100): Promise<Property[]> {
-    // Apply default pagination limit to prevent unbounded queries
-    // Clamp limit to max 1000 to prevent abuse
-    const clampedLimit = Math.min(Math.max(1, limit), 1000);
-    const query = db
-      .select()
+  async getPropertiesForGeocoding(after: string | undefined, limit: number) {
+    return db
+      .select({ uuid: properties.uuid, address: properties.address, neighborhood: properties.neighborhood })
       .from(properties)
-      .where(activePropertyAgency)
-      .orderBy(sql`${properties.createdAt} DESC`)
-      .limit(clampedLimit);
-    return await query;
+      .where(and(activePropertyAgency, after ? gt(properties.uuid, after) : undefined))
+      .orderBy(asc(properties.uuid))
+      .limit(limit);
   }
 
   async getProperty(uuid: string): Promise<Property | undefined> {
@@ -2027,7 +2017,7 @@ export class DatabaseStorage implements IStorage {
   async getMostViewedProperties(
     limit: number = 6,
     operationType?: string
-  ): Promise<Property[]> {
+  ) {
     try {
       debugLog(`Database query for most viewed properties: ${operationType || 'all'}`);
       
@@ -2064,22 +2054,9 @@ export class DatabaseStorage implements IStorage {
           availabilityDate: properties.availabilityDate,
         })
         .from(properties)
-        .where(and(publicPropertyCondition, activePropertyAgency))
+        .where(and(publicPropertyCondition, activePropertyAgency, operationType ? eq(properties.operationType, operationType) : undefined))
         .orderBy(desc(properties.viewCount));
 
-      // Si se especifica un tipo de operación, añadir el filtro
-      if (operationType) {
-        debugLog(
-          `Filtrando propiedades más vistas por tipo de operación: ${operationType}`,
-        );
-        query = query.where(
-          and(
-            publicPropertyCondition,
-            activePropertyAgency,
-            eq(properties.operationType, operationType)
-          )
-        );
-      }
 
       // Aplicar el límite y ejecutar la consulta
       const results = await query.limit(limit);
@@ -2142,7 +2119,7 @@ export class DatabaseStorage implements IStorage {
     return result;
   }
 
-  async getAllPropertiesByAgent(agentId: number, limit?: number, offset?: number): Promise<Property[]> {
+  async getAllPropertiesByAgent(agentId: number, limit?: number, offset?: number) {
     console.log(`Fetching all properties (active and inactive) for agent ID: ${agentId}, limit: ${limit}, offset: ${offset}`);
     
     // Lean projection with all required fields (never undefined)
@@ -2199,6 +2176,7 @@ export class DatabaseStorage implements IStorage {
     let query = db
       .select(baseFields)
       .from(properties)
+      .$dynamic()
       .where(and(eq(properties.agentId, agentId), activePropertyAgency))
       .orderBy(sql`${properties.createdAt} DESC`);
 
@@ -2302,7 +2280,7 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
-  async searchProperties(filters: any): Promise<Property[]> {
+  async searchProperties(filters: any) {
     debugLog("Database query for property search filters:", filters);
 
     // Collect all WHERE conditions
@@ -2458,7 +2436,7 @@ export class DatabaseStorage implements IStorage {
       // Exclude description for performance
     };
 
-    let query = db.select(searchFields).from(properties);
+    let query = db.select(searchFields).from(properties).$dynamic();
     
     if (whereConditions.length > 0) {
       debugLog(`Aplicando ${whereConditions.length} condiciones WHERE con AND`);
@@ -2562,19 +2540,14 @@ export class DatabaseStorage implements IStorage {
     return updatedProperty;
   }
 
-  async updatePropertyAddress(uuid: string, address: string, lat?: number, lng?: number): Promise<Property> {
-    const updateData: any = { address };
-    if (lat !== undefined && lng !== undefined) {
-      updateData.lat = lat;
-      updateData.lng = lng;
-    }
-    
+  async updatePropertyAddress(uuid: string, address: string, latitude: number, longitude: number): Promise<void> {
     const [updatedProperty] = await db
       .update(properties)
-      .set(updateData)
+      .set({ address, latitude, longitude })
       .where(eq(properties.uuid, uuid))
-      .returning();
-    return updatedProperty;
+      .returning({ uuid: properties.uuid });
+    if (!updatedProperty) throw new Error("Property no longer exists");
+    cache.clearPropertyCaches();
   }
 
   async deleteProperty(uuid: string): Promise<void> {
@@ -3408,20 +3381,9 @@ export class DatabaseStorage implements IStorage {
     return favorites;
   }
 
-  async toggleFavoriteAgent(clientId: number, agentId: number): Promise<boolean> {
-    // Check if already favorited
-    const existing = await db
-      .select()
-      .from(clientFavoriteAgents)
-      .where(
-        and(
-          eq(clientFavoriteAgents.clientId, clientId),
-          eq(clientFavoriteAgents.agentId, agentId)
-        )
-      );
-
-    if (existing.length > 0) {
-      // Remove from favorites
+  async toggleFavoriteAgent(clientId: number, agentId: number, favorite?: boolean): Promise<boolean> {
+    const desired = favorite ?? !await this.isFavoriteAgent(clientId, agentId);
+    if (!desired) {
       await db
         .delete(clientFavoriteAgents)
         .where(
@@ -3432,10 +3394,10 @@ export class DatabaseStorage implements IStorage {
         );
       return false;
     } else {
-      // Add to favorites
       await db
         .insert(clientFavoriteAgents)
-        .values({ clientId, agentId });
+        .values({ clientId, agentId })
+        .onConflictDoNothing({ target: [clientFavoriteAgents.clientId, clientFavoriteAgents.agentId] });
       return true;
     }
   }
@@ -3475,7 +3437,7 @@ export class DatabaseStorage implements IStorage {
     return result;
   }
 
-  async getFavoriteAgenciesByClient(clientId: number): Promise<User[]> {
+  async getFavoriteAgenciesByClient(clientId: number) {
     const favorites = await db
       .select({
         id: agencies.id,
@@ -3502,20 +3464,9 @@ export class DatabaseStorage implements IStorage {
     return favorites;
   }
 
-  async toggleFavoriteAgency(clientId: number, agencyId: number): Promise<boolean> {
-    // Check if already favorited
-    const existing = await db
-      .select()
-      .from(clientFavoriteAgencies)
-      .where(
-        and(
-          eq(clientFavoriteAgencies.clientId, clientId),
-          eq(clientFavoriteAgencies.agencyId, agencyId)
-        )
-      );
-
-    if (existing.length > 0) {
-      // Remove from favorites
+  async toggleFavoriteAgency(clientId: number, agencyId: number, favorite?: boolean): Promise<boolean> {
+    const desired = favorite ?? !await this.isFavoriteAgency(clientId, agencyId);
+    if (!desired) {
       await db
         .delete(clientFavoriteAgencies)
         .where(
@@ -3526,10 +3477,10 @@ export class DatabaseStorage implements IStorage {
         );
       return false;
     } else {
-      // Add to favorites
       await db
         .insert(clientFavoriteAgencies)
-        .values({ clientId, agencyId });
+        .values({ clientId, agencyId })
+        .onConflictDoNothing({ target: [clientFavoriteAgencies.clientId, clientFavoriteAgencies.agencyId] });
       return true;
     }
   }
@@ -3569,7 +3520,7 @@ export class DatabaseStorage implements IStorage {
     return result;
   }
 
-  async getFavoritePropertiesByClient(clientId: number): Promise<Property[]> {
+  async getFavoritePropertiesByClient(clientId: number) {
     const favorites = await db
       .select({
         uuid: properties.uuid,
@@ -3605,20 +3556,9 @@ export class DatabaseStorage implements IStorage {
     return favorites;
   }
 
-  async toggleFavoriteProperty(clientId: number, propertyUuid: string): Promise<boolean> {
-    // Check if already favorited
-    const existing = await db
-      .select()
-      .from(clientFavoriteProperties)
-      .where(
-        and(
-          eq(clientFavoriteProperties.clientId, clientId),
-          eq(clientFavoriteProperties.propertyUuid, propertyUuid)
-        )
-      );
-
-    if (existing.length > 0) {
-      // Remove from favorites
+  async toggleFavoriteProperty(clientId: number, propertyUuid: string, favorite?: boolean): Promise<boolean> {
+    const desired = favorite ?? !await this.isFavoriteProperty(clientId, propertyUuid);
+    if (!desired) {
       await db
         .delete(clientFavoriteProperties)
         .where(
@@ -3629,10 +3569,10 @@ export class DatabaseStorage implements IStorage {
         );
       return false;
     } else {
-      // Add to favorites
       await db
         .insert(clientFavoriteProperties)
-        .values({ clientId, propertyUuid });
+        .values({ clientId, propertyUuid })
+        .onConflictDoNothing({ target: [clientFavoriteProperties.clientId, clientFavoriteProperties.propertyUuid] });
       return true;
     }
   }
@@ -4421,7 +4361,6 @@ export class DatabaseStorage implements IStorage {
       agentId: newAgent.id,
       agentUuid: newAgent.uuid,
       role: 'member',
-      addedBy: agentData.invitedBy
     });
     
     return newAgent;
@@ -4558,7 +4497,7 @@ export class DatabaseStorage implements IStorage {
         .from(agencyAgents)
         .where(inArray(agencyAgents.agencyId, agencyIds));
       
-      const memberIds = agencyAgentRows.map(aa => aa.agentId);
+      const memberIds = agencyAgentRows.flatMap(aa => aa.agentId === null ? [] : [aa.agentId]);
       if (memberIds.length > 0) {
         agencyMembers = await db
           .select()
@@ -5633,7 +5572,7 @@ export class DatabaseStorage implements IStorage {
     pageSize?: number;
   }): Promise<{
     users: Array<{ id: number; name: string | null; email: string; role: string; status: string; kind: "agent" | "client" }>;
-    listings: Array<{ uuid: string; title: string; moderationStatus: string; city: string | null; agencyName: string | null; agentName: string | null }>;
+    listings: Array<{ uuid: string; title: string | null; moderationStatus: string; city: string | null; agencyName: string | null; agentName: string | null }>;
     agencies: Array<{ id: number; agencyName: string; city: string | null }>;
   }> {
     const scope = params.entity;
@@ -5717,4 +5656,4 @@ class DatabaseStorageWithConnection extends DatabaseStorage {
   }
 }
 
-export const storage: IStorage = new DatabaseStorageWithConnection();
+export const storage = new DatabaseStorageWithConnection();

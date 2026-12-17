@@ -17,6 +17,7 @@ import {
   resolveCreationContext,
 } from "./security/property-inventory";
 import { installModuleGuards } from "./security/module-guards";
+import { ensureCsrfToken, protectSessionWrites, regenerateLoginSession, requireCsrfForStateChange, sessionCookieName, sessionCookieOptions } from "./security/session-security";
 import { isPublicProperty, publicPropertyDto } from "./security/property-publication";
 import { documentTypeFor, maxDocumentBytes, maxPendingDocuments } from "./security/property-documents";
 import { createDescriptionLimiter, descriptionInput } from "./security/description-generation";
@@ -404,29 +405,6 @@ setInterval(() => {
   evictExpiredForgotPasswordAttempts();
 }, 5 * 60 * 1000).unref?.();
 
-function ensureCsrfToken(req: Request): string {
-  const session = (req as any).session;
-  if (!session.csrfToken) {
-    session.csrfToken = randomUUID();
-  }
-  return session.csrfToken;
-}
-
-function requireCsrfForStateChange(req: Request, res: Response, next: NextFunction): void {
-  if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
-    next();
-    return;
-  }
-
-  const expected = (req as any).session?.csrfToken;
-  const provided = req.header("x-csrf-token");
-  if (!expected || !provided || expected !== provided) {
-    res.status(403).json({ message: "CSRF token inválido" });
-    return;
-  }
-  next();
-}
-
 function requireAgentUser(req: Request, res: Response, next: NextFunction): void {
   if (!req.user || req.user.isClient) {
     res.status(403).json({ message: "Acceso restringido a agentes" });
@@ -801,6 +779,7 @@ export async function registerRoutes(app: Express, options?: {
   sendClaimDecisionEmail?: typeof import("./emailService").sendProfileClaimDecision;
   sendProvisionWelcomeEmail?: typeof sendProvisionWelcomeEmail;
 }): Promise<Server> {
+  app.use("/api", protectSessionWrites);
   registerClaimRoutes(app, { ensureCsrfToken, requireCsrfForStateChange, sendDecisionEmail: options?.sendClaimDecisionEmail });
 
   // Archived agencies and their listings remain in the database but are not
@@ -965,6 +944,7 @@ export async function registerRoutes(app: Express, options?: {
           agencyName: null,
           clientUuid: claimedClient.uuid
         };
+        const csrfToken = ensureCsrfToken(req);
 
         await new Promise((resolve, reject) => {
           (req as any).session.save((err: any) => {
@@ -980,6 +960,7 @@ export async function registerRoutes(app: Express, options?: {
         const { password: _claimedPassword, ...claimedResponse } = claimedClient;
         return res.status(201).json({
           ...claimedResponse,
+          csrfToken,
           isClient: true,
           isAdmin: false,
           clientUuid: claimedClient.uuid,
@@ -1005,6 +986,7 @@ export async function registerRoutes(app: Express, options?: {
         agencyName: null,
         clientUuid: newClient.uuid
       };
+      const csrfToken = ensureCsrfToken(req);
 
       // Save session to database
       await new Promise((resolve, reject) => {
@@ -1023,6 +1005,7 @@ export async function registerRoutes(app: Express, options?: {
       const { password: _, ...clientResponse } = newClient;
       res.status(201).json({
         ...clientResponse,
+        csrfToken,
         isClient: true,
         isAdmin: false,
         clientUuid: newClient.uuid,
@@ -1102,6 +1085,7 @@ export async function registerRoutes(app: Express, options?: {
         ...((!isClient && user.uuid) ? { agentUuid: user.uuid } : {}),
         ...((isClient && user.uuid) ? { clientUuid: user.uuid } : {})
       };
+      const csrfToken = ensureCsrfToken(req);
 
       await new Promise((resolve, reject) => {
         (req as any).session.save((err: any) => {
@@ -1126,6 +1110,7 @@ export async function registerRoutes(app: Express, options?: {
       const { password: _, ...userResponse } = user;
       res.status(201).json({
         ...userResponse,
+        csrfToken,
         isAdmin: isAdmin,
         isClient: isClient,
         ...((!isClient && user.uuid) ? { agentUuid: user.uuid } : {}),
@@ -1226,6 +1211,7 @@ export async function registerRoutes(app: Express, options?: {
           agencyName: agency?.agencyName || null,
           agentUuid: activatedAgent.uuid
         };
+        const csrfToken = ensureCsrfToken(req);
         
         await new Promise((resolve, reject) => {
           (req as any).session.save((err: any) => {
@@ -1246,6 +1232,7 @@ export async function registerRoutes(app: Express, options?: {
         const { password: _, ...agentResponse } = activatedAgent;
         return res.status(201).json({
           ...agentResponse,
+          csrfToken,
           isAdmin: false,
           isClient: false,
           agencyId: agentRole.agencyId,
@@ -1322,6 +1309,7 @@ export async function registerRoutes(app: Express, options?: {
         agencyName: agency.agencyName,
         agentUuid: agent.uuid
       };
+      const csrfToken = ensureCsrfToken(req);
       
       await new Promise((resolve, reject) => {
         (req as any).session.save((err: any) => {
@@ -1342,6 +1330,7 @@ export async function registerRoutes(app: Express, options?: {
       const { password: _, ...agentResponse } = agent;
       res.status(201).json({
         ...agentResponse,
+        csrfToken,
         isAdmin: false,
         isClient: false,
         agencyId: invitation.agencyId,
@@ -1675,6 +1664,7 @@ export async function registerRoutes(app: Express, options?: {
       clearLoginFailures(loginKey);
 
       // Store user data in session
+      await regenerateLoginSession(req);
       (req as any).session.user = {
         id: authenticatedUser.id,
         email: authenticatedUser.email,
@@ -1728,12 +1718,13 @@ export async function registerRoutes(app: Express, options?: {
   // Session management endpoints
   app.post("/api/auth/logout", async (req, res) => {
     try {
+      const cookieOptions = sessionCookieOptions(Boolean((req as any).session.cookie.secure));
       (req as any).session.destroy((err: any) => {
         if (err) {
           console.error('Error destroying session:', err);
           return res.status(500).json({ message: "Error al cerrar sesión" });
         }
-        res.json({ message: "Sesión cerrada exitosamente" });
+        res.clearCookie(sessionCookieName, cookieOptions).json({ message: "Sesión cerrada exitosamente" });
       });
     } catch (error) {
       console.error('Error during logout:', error);
@@ -2746,14 +2737,12 @@ export async function registerRoutes(app: Express, options?: {
   });
 
   // Client favorite agents endpoints
-  app.post("/api/clients/favorites/agents/:agentUuid", async (req, res) => {
+  app.post("/api/clients/favorites/agents/:agentUuid", requireAuth, requireRole("client"), async (req, res) => {
     try {
       const agentUuid = req.params.agentUuid;
-      const { clientId } = req.body;
-
-      if (!clientId) {
-        return res.status(401).json({ message: "Client ID is required" });
-      }
+      const { favorite, clientId } = req.body ?? {};
+      if (clientId !== undefined && clientId !== req.user!.id) return res.sendStatus(403);
+      if (favorite !== undefined && typeof favorite !== "boolean") return res.sendStatus(400);
 
       // Look up agent by UUID to get numeric ID
       const agent = await storage.getAgentByUuid(agentUuid);
@@ -2761,7 +2750,7 @@ export async function registerRoutes(app: Express, options?: {
         return res.status(404).json({ message: "Agent not found" });
       }
 
-      const isFavorite = await storage.toggleFavoriteAgent(clientId, agent.id);
+      const isFavorite = await storage.toggleFavoriteAgent(req.user!.id, agent.id, favorite);
 
       res.status(200).json({ 
         message: isFavorite ? "Agente agregado a favoritos" : "Agente eliminado de favoritos",
@@ -2827,14 +2816,12 @@ export async function registerRoutes(app: Express, options?: {
   });
 
   // Client favorite agencies endpoints
-  app.post("/api/clients/favorites/agencies/:agencyUuid", async (req, res) => {
+  app.post("/api/clients/favorites/agencies/:agencyUuid", requireAuth, requireRole("client"), async (req, res) => {
     try {
       const agencyUuid = req.params.agencyUuid;
-      const { clientId } = req.body;
-
-      if (!clientId) {
-        return res.status(400).json({ message: "Client ID is required" });
-      }
+      const { favorite, clientId } = req.body ?? {};
+      if (clientId !== undefined && clientId !== req.user!.id) return res.sendStatus(403);
+      if (favorite !== undefined && typeof favorite !== "boolean") return res.sendStatus(400);
 
       // Look up agency by UUID to get numeric ID
       const agency = await storage.getAgencyByUuid(agencyUuid);
@@ -2842,7 +2829,7 @@ export async function registerRoutes(app: Express, options?: {
         return res.status(404).json({ message: "Agency not found" });
       }
 
-      const isFavorite = await storage.toggleFavoriteAgency(clientId, agency.id);
+      const isFavorite = await storage.toggleFavoriteAgency(req.user!.id, agency.id, favorite);
       res.status(200).json({ 
         isFavorite, 
         message: isFavorite ? "Agency added to favorites" : "Agency removed from favorites" 
@@ -2903,19 +2890,14 @@ export async function registerRoutes(app: Express, options?: {
   });
 
   // Property favorites routes
-  app.post("/api/clients/favorites/properties/:propertyId", async (req, res) => {
+  app.post("/api/clients/favorites/properties/:propertyId", requireAuth, requireRole("client"), async (req, res) => {
     try {
       const propertyId = req.params.propertyId;
-      const { clientId } = req.body;
+      const { favorite, clientId } = req.body ?? {};
+      if (clientId !== undefined && clientId !== req.user!.id) return res.sendStatus(403);
+      if (favorite !== undefined && typeof favorite !== "boolean") return res.sendStatus(400);
 
-      console.log('Toggle property favorite request:', { propertyId, clientId, body: req.body });
-
-      if (!clientId) {
-        console.log('Missing clientId in request body');
-        return res.status(400).json({ message: "Client ID is required" });
-      }
-
-      const isFavorite = await storage.toggleFavoriteProperty(clientId, propertyId);
+      const isFavorite = await storage.toggleFavoriteProperty(req.user!.id, propertyId, favorite);
       res.status(200).json({ 
         isFavorite, 
         message: isFavorite ? "Property added to favorites" : "Property removed from favorites" 
@@ -3444,12 +3426,11 @@ export async function registerRoutes(app: Express, options?: {
         });
       }
       
-      const profileData = validationResult.data;
+      const { moveInDate, phone, ...fields } = validationResult.data;
       
       // Convert moveInDate string to Date if provided
-      if (profileData.moveInDate) {
-        profileData.moveInDate = new Date(profileData.moveInDate);
-      }
+      const profileData = { ...fields, phone: phone ?? undefined,
+        moveInDate: moveInDate ? new Date(moveInDate) : moveInDate === null ? null : undefined };
 
       // Update the client profile
       const updatedClient = await storage.updateClientProfile(clientId, profileData);
@@ -5108,7 +5089,7 @@ export async function registerRoutes(app: Express, options?: {
       let managedAgencies: any[] = [];
 
       // Si el usuario es administrador, obtener también las reseñas de sus agencias
-      if (user.isAdmin) {
+      if ((await storage.getAgentRole(userId)).role === "admin") {
         managedAgencies = await storage.getAgenciesByAdmin(userId);
 
         // Para cada agencia, obtener sus reseñas
@@ -5856,7 +5837,7 @@ export async function registerRoutes(app: Express, options?: {
       res.json(pinnedConversation);
     } catch (error) {
       console.error("Error pinning conversation:", error);
-      if (error.message === "Cannot pin more than 3 conversations") {
+      if (error instanceof Error && error.message === "Cannot pin more than 3 conversations") {
         res.status(400).json({ error: "No puedes fijar más de 3 conversaciones" });
       } else {
         res.status(500).json({ error: "Error al fijar conversación" });
@@ -5996,13 +5977,11 @@ export async function registerRoutes(app: Express, options?: {
 
   // Fix geocoding for existing properties
   app.post("/api/admin/fix-geocoding", requireAuth, requireSuperAdmin, requireCsrfForStateChange, async (req, res) => {
+    const parsed = z.object({ dryRun: z.boolean().default(false) }).safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ message: "dryRun must be a boolean" });
     try {
-      console.log("Starting property geocoding fix...");
-      await fixPropertyGeocodingData();
-      res.json({ 
-        success: true, 
-        message: "Property geocoding fix completed successfully" 
-      });
+      const summary = await fixPropertyGeocodingData(parsed.data.dryRun);
+      res.json({ success: summary.failed === 0, ...summary });
     } catch (error) {
       console.error("Error fixing property geocoding:", error);
       res.status(500).json({ 

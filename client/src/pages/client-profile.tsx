@@ -531,7 +531,7 @@ export default function ClientProfile() {
   const toggleFavoritePropertyMutation = useMutation({
     mutationFn: async (propertyUuid: string): Promise<{ isFavorite: boolean; message: string }> => {
       return await apiRequest("POST", `/api/clients/favorites/properties/${propertyUuid}`, {
-        clientId: user?.id
+        clientId: user?.id, favorite: false
       });
     },
     onSuccess: (data) => {
@@ -557,7 +557,7 @@ export default function ClientProfile() {
   const toggleFavoriteAgencyMutation = useMutation({
     mutationFn: async (agencyUuid: string): Promise<{ isFavorite: boolean; message: string }> => {
       return await apiRequest("POST", `/api/clients/favorites/agencies/${agencyUuid}`, {
-        clientId: user?.id
+        clientId: user?.id, favorite: false
       });
     },
     onSuccess: (data) => {

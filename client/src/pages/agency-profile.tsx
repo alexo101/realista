@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { useEffect, useState } from "react";
 import { useParams, Link } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -25,7 +26,6 @@ import { ALL_ZONES } from "@shared/schema";
 interface AgencyAgent {
   id: number;
   slug?: string;
-  agencyId: number;
   agentName: string;
   agentSurname: string;
   agentEmail: string;
@@ -36,24 +36,20 @@ interface AgencyAgent {
   reviewAverage?: number; // Añadido para el cálculo del promedio de reseñas
 }
 
-interface Property {
-  id: number;
-  title: string;
-  address: string;
-  price: number;
-  bedrooms: number;
-  bathrooms: number;
-  size: number;
-  superficie?: number;
-  images: string[];
-  type: string;
-  operationType: string;
+type Property = React.ComponentProps<typeof PropertyCard>["property"] & {
   agentId: number;
   agentName?: string;
-}
+};
 
 interface Agency {
   id: number;
+  uuid: string;
+  avatar?: string | null;
+  adminAgentId?: number | null;
+  adminAvatar?: string | null;
+  adminName?: string | null;
+  adminSurname?: string | null;
+  adminEmail?: string | null;
   email: string;
   agencyName: string;
   agencyAddress?: string;
@@ -131,12 +127,12 @@ export default function AgencyProfile() {
         throw new Error("Debes ser un cliente para agregar favoritos");
       }
       
-      const response = await fetch(`/api/clients/favorites/agencies/${agencyId}`, {
+      const response = await sessionFetch(`/api/clients/favorites/agencies/${agencyId}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ clientId: user.id }),
+        body: JSON.stringify({ clientId: user.id, favorite: !isFavorite }),
       });
 
       if (!response.ok) {
@@ -288,7 +284,7 @@ export default function AgencyProfile() {
   }, [identifier]);
   
   // Consulta para obtener las reseñas directas de la agencia
-  const { data: agencyReviews = [], isFetching: reviewsFetching } = useQuery({
+  const { data: agencyReviews = [], isFetching: reviewsFetching } = useQuery<Array<{ id: number; rating: number | string; author?: string; comment?: string; date: string; verified?: boolean; reviewerProfile?: string }>>({
     queryKey: [`/api/agencies/${identifier}/reviews`],
     queryFn: async () => {
       const response = await fetch(`/api/agencies/${identifier}/reviews`);
@@ -302,7 +298,7 @@ export default function AgencyProfile() {
   });
   
   // Consulta para obtener los agentes vinculados a esta agencia
-  const { data: linkedAgents = [], isFetching: agentsFetching } = useQuery({
+  const { data: linkedAgents = [], isFetching: agentsFetching } = useQuery<AgencyAgent[]>({
     queryKey: [`/api/agencies/${identifier}/agents`],
     queryFn: async () => {
       const response = await fetch(`/api/agencies/${identifier}/agents`);
@@ -310,7 +306,7 @@ export default function AgencyProfile() {
         throw new Error("Failed to fetch linked agents");
       }
       // Transformamos los agentes para que tengan el formato esperado
-      const agents = await response.json();
+      const agents: Array<{ id: number; name: string | null; surname: string | null; email: string; avatar?: string; reviewCount?: number; reviewAverage?: number; createdAt: string }> = await response.json();
       return agents.map(agent => ({
         id: agent.id,
         agentName: agent.name || '',
@@ -443,7 +439,7 @@ export default function AgencyProfile() {
           <div className="h-36 w-36 lg:h-48 lg:w-48 rounded-lg bg-gray-100 flex items-center justify-center overflow-hidden border-2 border-primary/20">
             {(agency.agencyLogo || agency.avatar) ? (
               <img
-                src={agency.agencyLogo || agency.avatar}
+                src={agency.agencyLogo || agency.avatar || undefined}
                 alt={agency.agencyName}
                 className="w-full h-full object-contain"
               />
@@ -488,7 +484,7 @@ export default function AgencyProfile() {
                 // Calcular puntuación promedio de la agencia
                 const agencyScore = (() => {
                   if (!agencyReviews || agencyReviews.length === 0) return 0;
-                  const sum = agencyReviews.reduce((acc, review) => acc + parseFloat(review.rating), 0);
+                  const sum = agencyReviews.reduce((acc, review) => acc + Number(review.rating), 0);
                   return sum / agencyReviews.length;
                 })();
                 
@@ -958,7 +954,7 @@ export default function AgencyProfile() {
                     // Calcular puntuación promedio de la agencia
                     const agencyScore = (() => {
                       if (!agencyReviews || agencyReviews.length === 0) return 0;
-                      const sum = agencyReviews.reduce((acc, review) => acc + parseFloat(review.rating), 0);
+                      const sum = agencyReviews.reduce((acc, review) => acc + Number(review.rating), 0);
                       return sum / agencyReviews.length;
                     })();
                     

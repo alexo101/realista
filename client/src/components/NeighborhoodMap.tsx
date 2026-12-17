@@ -12,7 +12,7 @@ L.Icon.Default.mergeOptions({
 });
 
 interface Property {
-  id: number;
+  uuid: string;
   title: string | null;
   address: string;
   neighborhood: string;
