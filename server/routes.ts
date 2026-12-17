@@ -5910,10 +5910,10 @@ export async function registerRoutes(app: Express, options?: {
 
   // AI Description Generation
   const takeDescriptionSlot = createDescriptionLimiter();
-  app.post("/api/generate-description", requireAuth, requireAgentUser, requireCsrfForStateChange, async (req, res) => {
+  app.post("/api/generate-description", requireAuth, requireCsrfForStateChange, async (req, res) => {
     const parsed = descriptionInput.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Datos de propiedad inválidos" });
-    const retryAfter = takeDescriptionSlot(req.user!.id);
+    const retryAfter = takeDescriptionSlot(req.user!.isClient ? -req.user!.id : req.user!.id);
     if (retryAfter) {
       return res.set("Retry-After", String(retryAfter)).status(429).json({ error: "Demasiadas solicitudes" });
     }

@@ -150,7 +150,7 @@ test("module restrictions and ownership are enforced on current sessions", {
     await db.update(properties).set({ isDraft: false }).where(eq(properties.uuid, ownProperty.uuid));
 
     assert.equal((await request("/api/generate-description", undefined, "POST", {})).status, 401);
-    assert.equal((await request("/api/generate-description", client, "POST", {})).status, 403);
+    assert.equal((await request("/api/generate-description", client, "POST", {})).status, 400);
     assert.equal((await request("/api/generate-description", actor, "POST", { neighborhood: "x".repeat(161) })).status, 400);
     assert.equal((await request("/api/admin/fix-geocoding", undefined, "POST")).status, 401);
     assert.equal((await request("/api/admin/fix-geocoding", actor, "POST")).status, 403);
