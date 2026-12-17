@@ -250,7 +250,7 @@ export interface IStorage {
   getActivePropertiesCount(agencyId: number): Promise<number>;
   createProperty(property: InsertProperty): Promise<Property>;
   updateProperty(uuid: string, property: InsertProperty): Promise<Property>;
-  updatePropertyAddress(uuid: string, address: string, latitude: number, longitude: number): Promise<void>;
+  updatePropertyAddress(uuid: string, expectedAddress: string, address: string, latitude: number, longitude: number): Promise<boolean>;
   deleteProperty(uuid: string): Promise<void>;
   togglePropertyStatus(uuid: string, isActive: boolean): Promise<Property>;
   incrementPropertyViewCount(uuid: string): Promise<number>;
@@ -2540,14 +2540,15 @@ export class DatabaseStorage implements IStorage {
     return updatedProperty;
   }
 
-  async updatePropertyAddress(uuid: string, address: string, latitude: number, longitude: number): Promise<void> {
+  async updatePropertyAddress(uuid: string, expectedAddress: string, address: string, latitude: number, longitude: number): Promise<boolean> {
     const [updatedProperty] = await db
       .update(properties)
       .set({ address, latitude, longitude })
-      .where(eq(properties.uuid, uuid))
+      .where(and(eq(properties.uuid, uuid), eq(properties.address, expectedAddress)))
       .returning({ uuid: properties.uuid });
-    if (!updatedProperty) throw new Error("Property no longer exists");
+    if (!updatedProperty) return false;
     cache.clearPropertyCaches();
+    return true;
   }
 
   async deleteProperty(uuid: string): Promise<void> {

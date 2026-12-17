@@ -3,7 +3,7 @@ type Coordinates = { latitude: number; longitude: number };
 type RepairDependencies = {
   getPage: (after: string | undefined, limit: number) => Promise<RepairRow[]>;
   geocode: (address: string, neighborhood: string) => Promise<Coordinates>;
-  update: (uuid: string, address: string, latitude: number, longitude: number) => Promise<void>;
+  update: (uuid: string, expectedAddress: string, address: string, latitude: number, longitude: number) => Promise<boolean>;
 };
 
 async function geocodeAddress(address: string, neighborhood: string, apiKey: string): Promise<Coordinates> {
@@ -27,7 +27,7 @@ async function geocodeAddress(address: string, neighborhood: string, apiKey: str
 
 export async function repairPropertyGeocoding({ getPage, geocode, update }: RepairDependencies, dryRun: boolean, pageSize = 100) {
   const summary = {
-    dryRun, attempted: 0, updated: 0, failed: 0, wouldUpdate: 0,
+    dryRun, attempted: 0, updated: 0, failed: 0, skipped: 0, wouldUpdate: 0,
     failures: [] as Array<{ uuid: string; error: string }>,
   };
   let after: string | undefined;
@@ -40,9 +40,10 @@ export async function repairPropertyGeocoding({ getPage, geocode, update }: Repa
         const { latitude, longitude } = await geocode(address, property.neighborhood);
         if (dryRun) {
           summary.wouldUpdate++;
-        } else {
-          await update(property.uuid, address, latitude, longitude);
+        } else if (await update(property.uuid, property.address, address, latitude, longitude)) {
           summary.updated++;
+        } else {
+          summary.skipped++;
         }
       } catch (error) {
         summary.failed++;
@@ -61,6 +62,7 @@ export async function fixPropertyGeocodingData(dryRun: boolean) {
   return repairPropertyGeocoding({
     getPage: (after, limit) => storage.getPropertiesForGeocoding(after, limit),
     geocode: (address, neighborhood) => geocodeAddress(address, neighborhood, apiKey),
-    update: (uuid, address, latitude, longitude) => storage.updatePropertyAddress(uuid, address, latitude, longitude),
+    update: (uuid, expectedAddress, address, latitude, longitude) =>
+      storage.updatePropertyAddress(uuid, expectedAddress, address, latitude, longitude),
   }, dryRun);
 }
