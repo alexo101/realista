@@ -3,11 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { DndProvider, useDrag, useDrop } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
-import { ArrowUpDown, SlidersHorizontal, LayoutGrid, List, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowUpDown, SlidersHorizontal, LayoutGrid, List, MapPin, Pencil, Plus, Trash2, User } from "lucide-react";
 import { TASK_PRIORITIES, TASK_QUICK_FILTERS, TASK_SORTS, TASK_STATUSES, type TaskPriority, type TaskQuickFilter, type TaskSort, type TaskStatus } from "@shared/tasks";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -30,6 +31,11 @@ import {
 const ANY = "__any__";
 const NONE = "__none__";
 const TASK_CARD = "CRM_TASK";
+
+function formatTaskDate(dueDate: string) {
+  const [year, month, day] = dueDate.split("-");
+  return `${day}/${month}/${year}`;
+}
 
 type LookupClient = { id: number; name?: string | null; surname?: string | null; email?: string | null };
 type LookupProperty = { uuid: string; reference?: string | null; address?: string | null };
@@ -246,45 +252,79 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
           <div className="space-y-3 md:hidden">
             {tasks.map((task) => (
               <Card key={task.id}>
-                <CardContent className="space-y-2 p-4">
-                  <button type="button" className="text-left font-semibold" onClick={() => setSelected(task)}>{task.name}</button>
-                  <TaskIndicators task={task} />
-                  <p>{formatTaskDeadline(task.dueDate, task.dueTime)}</p>
-                  <p>{clientLabel(clients.find((client) => client.id === task.clientId), t("tasks.no_client"))}</p>
-                  <p>{propertyLabel(properties.find((property) => property.uuid === task.propertyUuid), t("tasks.no_property"))}</p>
-                  <p>{taskPriorityLabel(task.priority, t)} · {taskStatusLabel(task.status, t)}</p>
-                  <TaskRowActions task={task} onEdit={() => setEditing(task)} onDelete={() => setPendingDelete(task)} />
+                <CardContent className="p-4">
+                  <div className="mb-3 flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-lg font-semibold">{formatTaskDate(task.dueDate)}</div>
+                      <div className="text-sm text-muted-foreground">{task.dueTime}</div>
+                    </div>
+                    <Badge variant="outline">{taskStatusLabel(task.status, t)}</Badge>
+                  </div>
+                  <div className="mb-3">
+                    <Badge className="bg-purple-100 text-purple-800 hover:bg-purple-100">{t("calendar.task")}</Badge>
+                    <button type="button" className="mt-1 block text-left font-medium" onClick={() => setSelected(task)}>{task.name}</button>
+                    <div className="mt-1 text-xs text-muted-foreground">{taskPriorityLabel(task.priority, t)}</div>
+                    <TaskIndicators task={task} />
+                  </div>
+                  <div className="mb-2 flex items-start gap-2 text-sm">
+                    <MapPin className="mt-0.5 h-4 w-4 flex-shrink-0 text-muted-foreground" />
+                    <span className={task.propertyUuid ? "" : "text-muted-foreground"}>
+                      {propertyLabel(properties.find((property) => property.uuid === task.propertyUuid), t("tasks.no_property"))}
+                    </span>
+                  </div>
+                  <div className="mb-3 flex items-center gap-2 text-sm">
+                    <User className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+                    <span className={task.clientId ? "" : "text-muted-foreground"}>
+                      {clientLabel(clients.find((client) => client.id === task.clientId), t("tasks.no_client"))}
+                    </span>
+                  </div>
+                  <div className="flex justify-end gap-2 border-t pt-2">
+                    <TaskRowActions task={task} onEdit={() => setEditing(task)} onDelete={() => setPendingDelete(task)} />
+                  </div>
                 </CardContent>
               </Card>
             ))}
           </div>
           <Card className="hidden md:block">
-            <CardContent className="overflow-x-auto p-0">
-              <table className="w-full text-sm">
+            <CardContent className="overflow-x-auto">
+              <table className="w-full">
                 <thead>
-                  <tr className="border-b text-left">
-                    <th className="p-3">{t("tasks.column.task")}</th>
-                    <th className="p-3">{t("tasks.column.due")}</th>
-                    <th className="p-3">{t("tasks.column.client")}</th>
-                    <th className="p-3">{t("tasks.column.property")}</th>
-                    <th className="p-3">{t("tasks.column.priority")}</th>
-                    <th className="p-3">{t("tasks.column.status")}</th>
-                    <th className="p-3">{t("tasks.column.actions")}</th>
+                  <tr className="border-b">
+                    <th className="p-2 text-left">{t("calendar.date")} {t("calendar.time").toLowerCase()}</th>
+                    <th className="p-2 text-left">{t("calendar.type")}</th>
+                    <th className="p-2 text-left">{t("calendar.property")}</th>
+                    <th className="p-2 text-left">{t("calendar.contact")}</th>
+                    <th className="p-2 text-left">{t("calendar.status")}</th>
+                    <th className="p-2 text-left">{t("calendar.actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {tasks.map((task) => (
-                    <tr key={task.id} className="border-b">
-                      <td className="p-3">
-                        <button type="button" className="text-left font-medium text-primary hover:underline" onClick={() => setSelected(task)}>{task.name}</button>
-                        <div className="mt-1"><TaskIndicators task={task} /></div>
+                    <tr key={task.id} className="border-b hover:bg-gray-50">
+                      <td className="p-2">
+                        <div className="flex flex-col">
+                          <span className="font-medium">{formatTaskDate(task.dueDate)}</span>
+                          <span className="text-sm text-muted-foreground">{task.dueTime}</span>
+                        </div>
                       </td>
-                      <td className="p-3">{formatTaskDeadline(task.dueDate, task.dueTime)}</td>
-                      <td className="p-3">{clientLabel(clients.find((client) => client.id === task.clientId), t("tasks.no_client"))}</td>
-                      <td className="p-3">{propertyLabel(properties.find((property) => property.uuid === task.propertyUuid), t("tasks.no_property"))}</td>
-                      <td className="p-3">{taskPriorityLabel(task.priority, t)}</td>
-                      <td className="p-3">{taskStatusLabel(task.status, t)}</td>
-                      <td className="p-3"><TaskRowActions task={task} onEdit={() => setEditing(task)} onDelete={() => setPendingDelete(task)} /></td>
+                      <td className="p-2">
+                        <Badge className="bg-purple-100 text-purple-800 hover:bg-purple-100">{t("calendar.task")}</Badge>
+                        <button type="button" className="mt-1 block text-left text-sm font-medium hover:text-primary" onClick={() => setSelected(task)}>{task.name}</button>
+                        <div className="mt-1 text-xs text-muted-foreground">{taskPriorityLabel(task.priority, t)}</div>
+                        <TaskIndicators task={task} />
+                      </td>
+                      <td className="p-2">
+                        <span className={task.propertyUuid ? "text-sm" : "text-sm text-muted-foreground"}>
+                          {propertyLabel(properties.find((property) => property.uuid === task.propertyUuid), t("tasks.no_property"))}
+                        </span>
+                      </td>
+                      <td className="p-2">
+                        <span className={task.clientId ? "text-sm" : "text-sm text-muted-foreground"}>
+                          {clientLabel(clients.find((client) => client.id === task.clientId), t("tasks.no_client"))}
+                        </span>
+                      </td>
+                      <td className="p-2"><Badge variant="outline">{taskStatusLabel(task.status, t)}</Badge></td>
+                      <td className="p-2"><TaskRowActions task={task} onEdit={() => setEditing(task)} onDelete={() => setPendingDelete(task)} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -345,10 +385,10 @@ function TaskRowActions({ task, onEdit, onDelete }: { task: TaskRecord; onEdit: 
   const { t } = useLanguage();
   return (
     <div className="flex gap-1">
-      <Button type="button" size="icon" variant="ghost" aria-label={t("tasks.edit")} title={t("tasks.edit")} onClick={onEdit} data-testid={`button-edit-task-${task.id}`}>
+      <Button type="button" size="icon" variant="ghost" className="h-8 w-8 text-blue-600 hover:bg-blue-50 hover:text-blue-800" aria-label={t("tasks.edit")} title={t("tasks.edit")} onClick={onEdit} data-testid={`button-edit-task-${task.id}`}>
         <Pencil className="h-4 w-4" />
       </Button>
-      <Button type="button" size="icon" variant="ghost" aria-label={t("tasks.delete")} title={t("tasks.delete")} onClick={onDelete} data-testid={`button-delete-task-${task.id}`}>
+      <Button type="button" size="icon" variant="ghost" className="h-8 w-8 text-red-600 hover:bg-red-50 hover:text-red-800" aria-label={t("tasks.delete")} title={t("tasks.delete")} onClick={onDelete} data-testid={`button-delete-task-${task.id}`}>
         <Trash2 className="h-4 w-4" />
       </Button>
     </div>

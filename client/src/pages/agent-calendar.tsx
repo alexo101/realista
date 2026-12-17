@@ -24,7 +24,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ChevronLeft, ChevronRight, ChevronDown, MapPin, Plus, Pencil, Trash2, User, List, LayoutGrid, ListTodo } from "lucide-react";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AgentEventForm } from "@/components/AgentEventForm";
-import { TaskDetailDialog, TaskIndicators, formatTaskDeadline, invalidateAgentTaskViews, taskStatusLabel, type TaskRecord } from "@/components/tasks/TaskUi";
+import { TaskDetailDialog, TaskIndicators, invalidateAgentTaskViews, taskStatusLabel, type TaskRecord } from "@/components/tasks/TaskUi";
 import { EventStatusBadge } from "@/components/EventStatusBadge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -537,25 +537,42 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
                     return (
                       <Card key={`task-${task.id}`}>
                         <CardContent className="p-4">
-                          <div className="mb-2 flex items-start justify-between gap-2">
+                          <div className="mb-3 flex items-start justify-between gap-2">
                             <div>
-                              <div className="text-lg font-semibold">{formatTaskDeadline(task.dueDate, task.dueTime)}</div>
-                              <div className="font-medium">{task.name}</div>
+                              <div className="text-lg font-semibold">
+                                {format(new Date(`${task.dueDate}T00:00:00`), "dd/MM/yyyy")}
+                              </div>
+                              <div className="text-sm text-muted-foreground">{task.dueTime}</div>
                             </div>
-                            <Badge variant="outline" className="inline-flex items-center gap-1">
-                              <ListTodo className="h-3 w-3" aria-hidden="true" />
-                              {t("tasks.title")}
+                            <Badge variant="outline">
+                              {taskStatusLabel(task.status, t)}
                             </Badge>
                           </div>
-                          <div className="mb-2 text-sm">{taskStatusLabel(task.status, t)}</div>
+                          <div className="mb-3">
+                            <Badge className={getEventTypeColor(TASK_EVENT_TYPE)}>
+                              <ListTodo className="mr-1 h-3 w-3" aria-hidden="true" />
+                              {t("calendar.task")}
+                            </Badge>
+                            <div className="mt-1 font-medium">{task.name}</div>
+                          </div>
                           <TaskIndicators task={task} />
-                          {property && <div className="mt-2 text-sm">{property.address}</div>}
-                          {client && <div className="text-sm">{client.name} {client.surname || ""}</div>}
+                          <div className="mb-2 mt-2 flex items-start gap-2 text-sm">
+                            <MapPin className="mt-0.5 h-4 w-4 flex-shrink-0 text-muted-foreground" />
+                            <span className={property ? "" : "text-muted-foreground"}>
+                              {property?.address || t("calendar.no_property")}
+                            </span>
+                          </div>
+                          <div className="mb-3 flex items-center gap-2 text-sm">
+                            <User className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+                            <span className={client ? "" : "text-muted-foreground"}>
+                              {client ? `${client.name} ${client.surname || ""}` : t("calendar.no_contact")}
+                            </span>
+                          </div>
                           <div className="mt-3 flex justify-end gap-2 border-t pt-2">
-                            <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => setSelectedTask(task)} title={t("tasks.edit")} aria-label={t("tasks.edit")}>
+                            <Button size="icon" variant="ghost" className="h-8 w-8 text-blue-600 hover:bg-blue-50 hover:text-blue-800" onClick={() => setSelectedTask(task)} title={t("tasks.edit")} aria-label={t("tasks.edit")}>
                               <Pencil className="h-4 w-4" />
                             </Button>
-                            <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => setTaskToDelete(task)} title={t("tasks.delete")} aria-label={t("tasks.delete")}>
+                            <Button size="icon" variant="ghost" className="h-8 w-8 text-red-600 hover:bg-red-50 hover:text-red-800" onClick={() => setTaskToDelete(task)} title={t("tasks.delete")} aria-label={t("tasks.delete")}>
                               <Trash2 className="h-4 w-4" />
                             </Button>
                           </div>
@@ -688,26 +705,45 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
                             const client = clients.find((c: any) => c.id === task.clientId);
                             return (
                               <tr key={`task-${task.id}`} className="border-b hover:bg-gray-50">
-                                <td className="p-2">{formatTaskDeadline(task.dueDate, task.dueTime)}</td>
                                 <td className="p-2">
-                                  <div className="font-medium">{task.name}</div>
-                                  <Badge variant="outline" className="mt-1 inline-flex items-center gap-1">
-                                    <ListTodo className="h-3 w-3" aria-hidden="true" />
-                                    {t("tasks.title")}
-                                  </Badge>
+                                  <div className="flex flex-col">
+                                    <span className="font-medium">
+                                      {format(new Date(`${task.dueDate}T00:00:00`), "dd/MM/yyyy")}
+                                    </span>
+                                    <span className="text-sm text-muted-foreground">{task.dueTime}</span>
+                                  </div>
                                 </td>
-                                <td className="p-2 text-sm">{property ? property.address : t("tasks.no_property")}</td>
-                                <td className="p-2 text-sm">{client ? `${client.name || ""} ${client.surname || ""}`.trim() : t("tasks.no_client")}</td>
                                 <td className="p-2">
-                                  <div>{taskStatusLabel(task.status, t)}</div>
+                                  <Badge className={getEventTypeColor(TASK_EVENT_TYPE)}>
+                                    <ListTodo className="mr-1 h-3 w-3" aria-hidden="true" />
+                                    {t("calendar.task")}
+                                  </Badge>
+                                  <div className="mt-1 text-sm font-medium">{task.name}</div>
+                                </td>
+                                <td className="p-2">
+                                  {property ? (
+                                    <span className="text-sm">{property.address}</span>
+                                  ) : (
+                                    <span className="text-sm text-muted-foreground">{t("calendar.no_property")}</span>
+                                  )}
+                                </td>
+                                <td className="p-2">
+                                  {client ? (
+                                    <span className="text-sm">{`${client.name || ""} ${client.surname || ""}`.trim()}</span>
+                                  ) : (
+                                    <span className="text-sm text-muted-foreground">{t("calendar.no_contact")}</span>
+                                  )}
+                                </td>
+                                <td className="p-2">
+                                  <Badge variant="outline">{taskStatusLabel(task.status, t)}</Badge>
                                   <TaskIndicators task={task} />
                                 </td>
                                 <td className="p-2">
                                   <div className="flex gap-2">
-                                    <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => setSelectedTask(task)} title={t("tasks.edit")} aria-label={t("tasks.edit")}>
+                                    <Button size="icon" variant="ghost" className="h-8 w-8 text-blue-600 hover:bg-blue-50 hover:text-blue-800" onClick={() => setSelectedTask(task)} title={t("tasks.edit")} aria-label={t("tasks.edit")}>
                                       <Pencil className="h-4 w-4" />
                                     </Button>
-                                    <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => setTaskToDelete(task)} title={t("tasks.delete")} aria-label={t("tasks.delete")}>
+                                    <Button size="icon" variant="ghost" className="h-8 w-8 text-red-600 hover:bg-red-50 hover:text-red-800" onClick={() => setTaskToDelete(task)} title={t("tasks.delete")} aria-label={t("tasks.delete")}>
                                       <Trash2 className="h-4 w-4" />
                                     </Button>
                                   </div>
