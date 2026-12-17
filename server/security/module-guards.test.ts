@@ -10,12 +10,13 @@ test("module restrictions and ownership are enforced on current sessions", {
   assert.notEqual(process.env.NODE_ENV, "production");
   assert.ok(process.env.REPLIT_DEV_DOMAIN);
   const { db, pool } = await import("../db");
-  const { agents, agencies, agencyAgents, clients, clientFavoriteAgents, adminAuditLogs, properties, agentEvents, agentTasks, inquiries, reviews, propertyContracts, propertyIncidents, propertyDocuments } = await import("@shared/schema");
+  const { agents, agencies, agencyAgents, clients, clientFavoriteAgents, adminAuditLogs, properties, agentEvents, agentTasks, inquiries, conversationMessages, reviews, propertyContracts, propertyIncidents, propertyDocuments } = await import("@shared/schema");
   const { eq, inArray } = await import("drizzle-orm");
   const { hashPassword } = await import("./password");
   const tag = randomUUID(), password = randomUUID(), hash = await hashPassword(password);
   const base = `https://${process.env.REPLIT_DEV_DOMAIN}`;
   const agentIds: number[] = [], agencyIds: number[] = [], clientIds: number[] = [], propertyIds: string[] = [];
+  const inquiryIds: number[] = [];
   let reviewId: number | undefined;
   try {
     const [a, colleague, outsider, superAdmin, unaffiliated] = await db.insert(agents).values([
@@ -55,6 +56,7 @@ test("module restrictions and ownership are enforced on current sessions", {
       dueDate: "2026-12-20", dueTime: "12:00", clientId: ownClient.id, propertyUuid: ownProperty.uuid,
     }).returning();
     const [inquiry] = await db.insert(inquiries).values({ agentId: a.id, propertyUuid: ownProperty.uuid, name: ownClient.name, email: ownClient.email, phone: ownClient.phone, message: "Fixture" }).returning();
+    inquiryIds.push(inquiry.id);
     const [contract] = await db.insert(propertyContracts).values({ propertyUuid: foreignProperty.uuid, tenantName: "Fixture", duration: "1", startDate: "2026-01-01", endDate: "2027-01-01", rentPrice: 1 }).returning();
     const [incident] = await db.insert(propertyIncidents).values({ propertyUuid: ownProperty.uuid, title: "Fixture" }).returning();
     const [document] = await db.insert(propertyDocuments).values({ propertyUuid: ownProperty.uuid, documentType: "fixture", fileName: "fixture", fileUrl: `/property-documents/${tag}.pdf`, uploadDate: "2026-01-01" }).returning();
@@ -306,6 +308,29 @@ test("module restrictions and ownership are enforced on current sessions", {
     const history = await request(historyPath, actor);
     assert.equal(history.status, 200);
     assert.equal((await history.json()).items.length, 1);
+    const [otherInquiry] = await db.insert(inquiries).values({
+      agentId: a.id, propertyUuid: ownProperty.uuid, name: ownClient.name, email: ownClient.email,
+      phone: ownClient.phone, message: "Newer inquiry", createdAt: new Date(inquiry.createdAt.getTime() + 1_000),
+    }).returning();
+    inquiryIds.push(otherInquiry.id);
+    const [firstReply, secondReply] = await db.insert(conversationMessages).values([2_000, 3_000].map(offset => ({
+      inquiryId: inquiry.id, senderId: a.id, senderName: a.name ?? "Agent", senderType: "agent",
+      content: `Reply ${offset}`, createdAt: new Date(inquiry.createdAt.getTime() + offset),
+    }))).returning();
+    const latestThreads = await (await request(`/api/conversations/agent/${a.id}?limit=1`, actor)).json();
+    assert.equal(latestThreads.items[0].id, inquiry.id);
+    assert.equal(latestThreads.items[0].lastMessage, secondReply.content);
+    const threadCursor = new URLSearchParams({
+      beforeActivity: latestThreads.nextCursor.activity, beforeId: String(latestThreads.nextCursor.id),
+    });
+    const olderThreads = await (await request(`/api/conversations/agent/${a.id}?limit=1&${threadCursor}`, actor)).json();
+    assert.equal(olderThreads.items[0].id, otherInquiry.id);
+    const newestMessages = await (await request(historyPath, actor)).json();
+    assert.deepEqual(newestMessages.items.map((item: { id: number }) => item.id), [secondReply.id]);
+    const oldestMessages = await (await request(`${historyPath}&before=${newestMessages.nextBefore}`, actor)).json();
+    assert.deepEqual(oldestMessages.items.map((item: { id: number }) => item.id), [0, firstReply.id]);
+    assert.equal(oldestMessages.items[0].content, inquiry.message);
+    assert.equal(oldestMessages.nextBefore, null);
     assert.equal((await request(`/api/properties?agentId=${a.id}&limit=101`)).status, 400);
     assert.equal((await request(`/api/conversations/client/${encodeURIComponent(ownClient.email)}`, client)).status, 200);
     assert.equal((await request(`/api/inquiries/${inquiry.id}`, actor)).status, 200);
@@ -351,6 +376,10 @@ test("module restrictions and ownership are enforced on current sessions", {
     assert.equal(publicReviews[0].reviewerEmail, undefined);
   } finally {
     if (reviewId) await db.delete(reviews).where(eq(reviews.id, reviewId));
+    if (inquiryIds.length) {
+      await db.delete(conversationMessages).where(inArray(conversationMessages.inquiryId, inquiryIds));
+      await db.delete(inquiries).where(inArray(inquiries.id, inquiryIds));
+    }
     if (propertyIds.length) await db.delete(properties).where(inArray(properties.uuid, propertyIds));
     if (agentIds.length) await db.delete(agentTasks).where(inArray(agentTasks.agentId, agentIds));
     if (agentIds.length) await db.delete(agentEvents).where(inArray(agentEvents.agentId, agentIds));

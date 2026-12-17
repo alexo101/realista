@@ -5633,16 +5633,17 @@ export async function registerRoutes(app: Express, options?: {
       const items = rows.slice(0, limit).reverse().map(({ createdAt, ...row }) => ({
         ...row, timestamp: createdAt, isRead: true,
       }));
-      if (!before && !items.length) {
+      const nextBefore = rows.length > limit ? rows[limit - 1].id : null;
+      if (nextBefore === null && (before === undefined || items.length)) {
         const inquiry = await storage.getInquiryById(id);
         if (!inquiry) return res.sendStatus(404);
         const client = req.user!.isClient ? undefined : await storage.getClientByEmail(inquiry.email);
         return res.json({ items: [{
-          id: 1, senderId: client?.id ?? inquiry.id, senderName: inquiry.name, senderType: "client",
+          id: 0, senderId: client?.id ?? inquiry.id, senderName: inquiry.name, senderType: "client",
           content: inquiry.message || "Consulta sobre la propiedad.", timestamp: inquiry.createdAt, isRead: true, status: "sent",
-        }], nextBefore: null });
+        }, ...items], nextBefore });
       }
-      res.json({ items, nextBefore: rows.length > limit ? rows[limit - 1].id : null });
+      res.json({ items, nextBefore });
     } catch (error) {
       console.error("Error fetching conversation history:", error);
       res.status(500).json({ message: "Error al cargar mensajes" });
