@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 
 export type ThreadCursor = { activity: string; id: number };
@@ -7,14 +7,32 @@ export type Page<T> = { items: T[]; nextCursor: ThreadCursor | null };
 type HistoryPage<T> = { items: T[]; nextBefore: number | null };
 
 export function useConversationHistory<Message extends { id: number }>(id?: number) {
+  const queryClient = useQueryClient();
+  const queryKey = ["/api/conversations", id, "messages"];
   const [older, setOlder] = useState<{ id: number; pages: HistoryPage<Message>[] }>();
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderErrorId, setOlderErrorId] = useState<number>();
   const load = (before?: number): Promise<HistoryPage<Message>> =>
     apiRequest("GET", `/api/conversations/${id}/messages${before === undefined ? "" : `?before=${before}`}`);
   const query = useQuery({
-    queryKey: ["/api/conversations", id, "messages"],
-    queryFn: () => load(),
+    queryKey,
+    queryFn: async (): Promise<HistoryPage<Message>> => {
+      const previous = queryClient.getQueryData<HistoryPage<Message>>(queryKey);
+      const newest = await load();
+      if (!previous?.items.length) return newest;
+
+      const known = new Set(previous.items.map(message => message.id));
+      let oldestFetched = newest;
+      const refreshed = [newest];
+      while (oldestFetched.nextBefore !== null && !oldestFetched.items.some(message => known.has(message.id))) {
+        oldestFetched = await load(oldestFetched.nextBefore);
+        refreshed.unshift(oldestFetched);
+      }
+      const items = Array.from(new Map(
+        [...previous.items, ...refreshed.flatMap(page => page.items)].map(message => [message.id, message]),
+      ).values());
+      return { items, nextBefore: previous.nextBefore };
+    },
     enabled: id !== undefined,
     refetchInterval: 30_000,
     staleTime: 0,
