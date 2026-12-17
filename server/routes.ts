@@ -5084,13 +5084,19 @@ export async function registerRoutes(app: Express, options?: {
 
       // Obtener reseñas del agente
       const agentReviews = await storage.getAgentReviews(userId);
+      const callerHasPendingAgencyClaim = await hasUnapprovedAgencyClaim(req.user!.id);
 
       let agencyReviews: any[] = [];
       let managedAgencies: any[] = [];
 
       // Si el usuario es administrador, obtener también las reseñas de sus agencias
       if ((await storage.getAgentRole(userId)).role === "admin") {
-        managedAgencies = await storage.getAgenciesByAdmin(userId);
+        const candidateAgencies = await storage.getAgenciesByAdmin(userId);
+        const approved = await Promise.all(candidateAgencies.map(async agency =>
+          !await hasUnapprovedAgencyClaim(userId, agency.id) &&
+          (req.user!.id === userId || !await hasUnapprovedAgencyClaim(req.user!.id, agency.id)),
+        ));
+        managedAgencies = candidateAgencies.filter((_, index) => approved[index]);
 
         // Para cada agencia, obtener sus reseñas
         const agencyReviewsPromises = managedAgencies.map(agency => 
@@ -5136,7 +5142,7 @@ export async function registerRoutes(app: Express, options?: {
         }
 
         return {
-          ...review,
+          ...(callerHasPendingAgencyClaim ? publicReview(review) : review),
           targetName,
           targetAvatar,
           propertyTitle,
