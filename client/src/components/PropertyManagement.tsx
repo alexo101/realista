@@ -691,7 +691,7 @@ export function PropertyManagement({ property, onBack, onEdit }: PropertyManagem
                   className="bg-primary text-primary-foreground hover:bg-primary/90"
                 >
                   <Pencil className="h-4 w-4 mr-1" />
-                  {t("propertyManagement.action.edit_data")}
+                  Edit property
                 </Button>
               </div>
             </div>
