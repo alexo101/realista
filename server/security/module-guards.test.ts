@@ -10,7 +10,7 @@ test("module restrictions and ownership are enforced on current sessions", {
   assert.notEqual(process.env.NODE_ENV, "production");
   assert.ok(process.env.REPLIT_DEV_DOMAIN);
   const { db, pool } = await import("../db");
-  const { agents, agencies, agencyAgents, clients, properties, agentEvents, agentTasks, inquiries, reviews, propertyContracts, propertyIncidents, propertyDocuments } = await import("@shared/schema");
+  const { agents, agencies, agencyAgents, clients, clientFavoriteAgents, adminAuditLogs, properties, agentEvents, agentTasks, inquiries, reviews, propertyContracts, propertyIncidents, propertyDocuments } = await import("@shared/schema");
   const { eq, inArray } = await import("drizzle-orm");
   const { hashPassword } = await import("./password");
   const tag = randomUUID(), password = randomUUID(), hash = await hashPassword(password);
@@ -18,13 +18,14 @@ test("module restrictions and ownership are enforced on current sessions", {
   const agentIds: number[] = [], agencyIds: number[] = [], clientIds: number[] = [], propertyIds: string[] = [];
   let reviewId: number | undefined;
   try {
-    const [a, colleague, outsider, superAdmin] = await db.insert(agents).values([
+    const [a, colleague, outsider, superAdmin, unaffiliated] = await db.insert(agents).values([
       { email: `guard-a-${tag}@example.test`, name: "A", password: hash, agentType: "agency_member" },
       { email: `guard-b-${tag}@example.test`, name: "B", password: hash, agentType: "agency_member" },
       { email: `guard-c-${tag}@example.test`, name: "C", password: hash, agentType: "agency_member" },
       { email: `guard-admin-${tag}@example.test`, name: "Admin", password: hash, agentType: "super_admin" },
+      { email: `guard-unaffiliated-${tag}@example.test`, name: "Unaffiliated" },
     ]).returning();
-    agentIds.push(a.id, colleague.id, outsider.id, superAdmin.id);
+    agentIds.push(a.id, colleague.id, outsider.id, superAdmin.id, unaffiliated.id);
     const [agency, otherAgency] = await db.insert(agencies).values([
       { agencyName: `Guard ${tag}`, slug: `guard-${tag}`, city: "Barcelona" },
       { agencyName: `Other ${tag}`, slug: `guard-other-${tag}`, city: "Barcelona" },
@@ -38,9 +39,10 @@ test("module restrictions and ownership are enforced on current sessions", {
     const [ownClient, sharedClient, foreignClient] = await db.insert(clients).values([
       { name: "Own", email: `guard-client-a-${tag}@example.test`, phone: "123", agentId: a.id, password: hash },
       { name: "Shared", email: `guard-client-b-${tag}@example.test`, phone: "123", agentId: colleague.id },
-      { name: "Foreign", email: `guard-client-c-${tag}@example.test`, phone: "123", agentId: outsider.id },
+      { name: "Foreign", email: `guard-client-c-${tag}@example.test`, phone: "123", agentId: outsider.id, password: hash },
     ]).returning();
     clientIds.push(ownClient.id, sharedClient.id, foreignClient.id);
+    await db.insert(clientFavoriteAgents).values({ clientId: ownClient.id, agentId: a.id });
     const [ownProperty, foreignProperty] = await db.insert(properties).values([
       { agentId: a.id, agencyId: agency.id, slug: `guard-p-${tag}`, title: "Own fixture", description: "Fixture", address: "Fixture", type: "Vivienda", operationType: "Venta", price: 1, neighborhood: "Eixample", isActive: true, isDraft: false },
       { agentId: outsider.id, agencyId: otherAgency.id, slug: `guard-q-${tag}`, title: "Foreign fixture", description: "Fixture", address: "Fixture", type: "Vivienda", operationType: "Venta", price: 1, neighborhood: "Eixample", isActive: true, isDraft: false },
@@ -70,6 +72,38 @@ test("module restrictions and ownership are enforced on current sessions", {
       method, headers: { ...(session ? { cookie: session.cookie, "x-csrf-token": session.csrf } : {}), ...(body ? { "content-type": "application/json" } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
+    const favoriteAgentsPath = `/api/clients/${ownClient.id}/favorites/agents`;
+    assert.equal((await request(favoriteAgentsPath)).status, 401);
+    assert.equal((await request(favoriteAgentsPath, await login(foreignClient.email))).status, 403);
+    assert.equal((await request(favoriteAgentsPath, actor)).status, 403);
+    const favoriteResponse = await request(favoriteAgentsPath, client);
+    assert.equal(favoriteResponse.status, 200);
+    const favoriteAgents = await favoriteResponse.json() as Array<Record<string, unknown>>;
+    assert.deepEqual(favoriteAgents.map(agent => agent.id), [a.id]);
+    for (const key of ["email", "password", "invitationToken", "invitationExpiresAt"]) {
+      assert.ok(!(key in favoriteAgents[0]), `favorite response must not contain ${key}`);
+    }
+
+    const membershipPath = "/api/agency-agents";
+    const membership = { agencyId: agency.id, agentId: unaffiliated.id, role: "member" };
+    assert.equal((await request(membershipPath, undefined, "POST", membership)).status, 401);
+    assert.equal((await request(membershipPath, { ...actor, csrf: "" }, "POST", membership)).status, 403);
+    assert.equal((await request(membershipPath, peer, "POST", membership)).status, 403);
+    assert.equal((await request(membershipPath, foreign, "POST", membership)).status, 403);
+    assert.equal((await request(membershipPath, actor, "POST", { ...membership, role: "admin" })).status, 403);
+    const created = await request(membershipPath, actor, "POST", { agencyId: agency.id, agentEmail: unaffiliated.email });
+    assert.equal(created.status, 201);
+    const createdMembership = await created.json() as { id: number; agentId: number; role: string };
+    assert.equal(createdMembership.agentId, unaffiliated.id);
+    assert.equal(createdMembership.role, "member");
+    const deletePath = `${membershipPath}/${createdMembership.id}`;
+    assert.equal((await request(deletePath, undefined, "DELETE")).status, 401);
+    assert.equal((await request(deletePath, { ...actor, csrf: "" }, "DELETE")).status, 403);
+    assert.equal((await request(deletePath, peer, "DELETE")).status, 403);
+    assert.equal((await request(deletePath, foreign, "DELETE")).status, 403);
+    assert.equal((await request(deletePath, actor, "DELETE")).status, 204);
+    assert.equal((await db.select().from(agencyAgents).where(eq(agencyAgents.id, createdMembership.id))).length, 0);
+
     const cases = [
       { section: "clients", path: `/api/clients?agentId=${a.id}` },
       { section: "calendar", path: `/api/agents/${a.id}/events` },
@@ -242,6 +276,7 @@ test("module restrictions and ownership are enforced on current sessions", {
     if (agentIds.length) {
       await pool.query(`DELETE FROM session WHERE sess->'user'->>'id' = ANY($1::text[]) AND sess->'user'->>'isClient' = 'false'`, [agentIds.map(String)]);
       await db.delete(agencyAgents).where(inArray(agencyAgents.agentId, agentIds));
+      await db.delete(adminAuditLogs).where(inArray(adminAuditLogs.actorId, agentIds));
       await db.delete(agents).where(inArray(agents.id, agentIds));
     }
     if (agencyIds.length) await db.delete(agencies).where(inArray(agencies.id, agencyIds));

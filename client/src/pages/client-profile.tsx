@@ -72,13 +72,12 @@ import { enUS, es, fr, it } from "date-fns/locale";
 
 interface FavoriteAgent {
   id: number;
-  slug?: string;
-  name: string;
-  surname: string;
-  email: string;
-  avatar?: string;
-  yearsOfExperience?: number;
-  influenceNeighborhoods?: string[];
+  slug: string | null;
+  name: string | null;
+  surname: string | null;
+  avatar: string | null;
+  yearsOfExperience: number | null;
+  influenceNeighborhoods: string[] | null;
   rating?: number;
 }
 
@@ -1279,23 +1278,20 @@ export default function ClientProfile() {
                       <Card 
                         key={agent.id} 
                         className="hover:shadow-md transition-shadow cursor-pointer"
-                        onClick={() => navigate(`/agente/${agent.slug || agent.id}`)}
+                        onClick={() => navigate(`/agentes/${agent.slug || agent.id}`)}
                       >
                         <CardContent className="p-4">
                           <div className="flex items-center gap-3 mb-3">
                             <Avatar className="h-12 w-12">
-                              <AvatarImage src={agent.avatar} />
+                              <AvatarImage src={agent.avatar ?? undefined} />
                               <AvatarFallback>
-                                {agent.name[0]}{agent.surname[0]}
+                                {agent.name?.[0]}{agent.surname?.[0]}
                               </AvatarFallback>
                             </Avatar>
                             <div className="flex-1 min-w-0">
                               <h3 className="font-semibold text-gray-900 truncate">
                                 {agent.name} {agent.surname}
                               </h3>
-                              <p className="text-sm text-gray-500 truncate">
-                                {agent.email}
-                              </p>
                             </div>
                           </div>
                           <div className="flex items-center justify-between mb-2">

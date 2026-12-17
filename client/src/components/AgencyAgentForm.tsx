@@ -28,10 +28,7 @@ import { X } from "lucide-react";
 
 // Esquema de validación para el formulario de agente
 const agentFormSchema = z.object({
-  agentName: z.string().min(2, { message: "El nombre es obligatorio" }),
-  agentSurname: z.string().min(2, { message: "El apellido es obligatorio" }),
   agentEmail: z.string().email({ message: "Email no válido" }),
-  agencyId: z.number().int().positive(),
 });
 
 type AgentFormValues = z.infer<typeof agentFormSchema>;
@@ -50,17 +47,14 @@ export function AgencyAgentForm({ isOpen, onClose, agencyId }: AgencyAgentFormPr
   const form = useForm<AgentFormValues>({
     resolver: zodResolver(agentFormSchema),
     defaultValues: {
-      agentName: "",
-      agentSurname: "",
       agentEmail: "",
-      agencyId: agencyId,
     },
   });
 
   // Mutación para crear el agente
   const createAgentMutation = useMutation({
     mutationFn: async (data: AgentFormValues) => {
-      return await apiRequest("POST", "/api/agency-agents", data);
+      return await apiRequest("POST", "/api/agency-agents", { ...data, agencyId });
     },
     onSuccess: () => {
       // Invalidar la consulta para actualizar la lista de agentes
@@ -102,40 +96,12 @@ export function AgencyAgentForm({ isOpen, onClose, agencyId }: AgencyAgentFormPr
             </Button>
           </DialogTitle>
           <DialogDescription>
-            Completa los datos del agente que quieres añadir a tu agencia
+            Introduce el correo de una cuenta de agente existente para añadirla a tu agencia.
           </DialogDescription>
         </DialogHeader>
 
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <FormField
-              control={form.control}
-              name="agentName"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Nombre</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Nombre del agente" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="agentSurname"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Apellidos</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Apellidos del agente" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
             <FormField
               control={form.control}
               name="agentEmail"
@@ -150,18 +116,6 @@ export function AgencyAgentForm({ isOpen, onClose, agencyId }: AgencyAgentFormPr
                     />
                   </FormControl>
                   <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="agencyId"
-              render={({ field }) => (
-                <FormItem className="hidden">
-                  <FormControl>
-                    <Input type="hidden" {...field} value={agencyId} />
-                  </FormControl>
                 </FormItem>
               )}
             />

@@ -1,6 +1,6 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
-import { and, eq, or, sql, desc, count } from "drizzle-orm";
+import { and, eq, isNull, or, sql, desc, count } from "drizzle-orm";
 import { storage } from "./storage";
 import { db } from "./db";
 import { debugLog } from "./debugLog";
@@ -22,7 +22,6 @@ import {
   insertPropertySchema,
   insertClientSchema,
   insertNeighborhoodRatingSchema,
-  insertAgencyAgentSchema,
   insertAppointmentSchema,
   insertAgencySchema,
   insertAgentSchema,
@@ -34,6 +33,7 @@ import {
   agents as agentTable,
   clients as clientTable,
   agencies as agencyTable,
+  agencyAgents as agencyAgentTable,
   networks as networkTable,
   AGENCY_BUSINESS_TYPES,
 } from "@shared/schema";
@@ -56,12 +56,33 @@ import {
   requireRole,
   authorize,
   isAgencyAdmin,
+  isAgencyClaimOwner,
   isResourceOwner,
   requireSuperAdmin,
   requireSection,
   getSectionVisibilityForUser,
 } from "./middleware/auth";
 import { sectionVisibilityPatchSchema, type StoredSectionVisibility } from "@shared/section-visibility";
+
+const recordId = z.number().int().min(1).max(2_147_483_647);
+const routeRecordId = z.string().regex(/^\d+$/).transform(Number).pipe(recordId);
+const agencyMembershipSchema = z.object({
+  agencyId: recordId,
+  role: z.enum(["admin", "member"]).default("member"),
+}).and(z.union([
+  z.object({ agentId: recordId }),
+  z.object({ agentEmail: z.string().trim().email().transform(email => email.toLowerCase()) }),
+]));
+
+async function canManageAgencyMembership(user: NonNullable<Request["user"]>, agencyId: number, grantedRole?: "admin" | "member") {
+  const agency = await storage.getAgencyById(agencyId);
+  if (!agency || !await isProfilePublic("agency", agencyId)) return false;
+  if (user.agentType === "super_admin") return true;
+  if (user.agentType === "network_admin" && user.networkId && user.networkId === agency.networkId) return true;
+  const { agencyId: currentAgency, role } = await storage.getAgentRole(user.id);
+  return (currentAgency === agencyId && role === "admin" && grantedRole !== "admin") ||
+    await isAgencyClaimOwner(user, agencyId);
+}
 
 function getPublicBaseUrl(req?: Request): string {
   if (process.env.PUBLIC_BASE_URL) {
@@ -816,7 +837,7 @@ export async function registerRoutes(app: Express, options?: {
           return res.status(403).json({ message: "La agencia debe aprobarse antes de conceder nuevos accesos" });
         }
       }
-      if (req.method === "POST" && /^\/api\/(?:agents\/invite|agency-agents)$/i.test(path)) {
+      if (req.method === "POST" && /^\/api\/agents\/invite$/i.test(path)) {
         let agencyId = Number(req.body?.agencyId);
         if ((!Number.isSafeInteger(agencyId) || agencyId <= 0) && typeof req.body?.agencyUuid === "string") {
           const [agency] = await db.select({ id: agencyTable.id }).from(agencyTable).where(eq(agencyTable.uuid, req.body.agencyUuid)).limit(1);
@@ -2742,10 +2763,13 @@ export async function registerRoutes(app: Express, options?: {
     }
   });
 
-  app.get("/api/clients/:clientId/favorites/agents", async (req, res) => {
+  app.get("/api/clients/:clientId/favorites/agents", requireAuth, requireRole("client"), async (req, res) => {
     try {
-      const clientId = parseInt(req.params.clientId);
-      const favoriteAgents = await storage.getFavoriteAgentsByClient(clientId);
+      const clientId = routeRecordId.safeParse(req.params.clientId);
+      if (!clientId.success) return res.status(400).json({ message: "ID de cliente inválido" });
+      if (req.user!.id !== clientId.data) return res.status(403).json({ message: "No tienes permisos" });
+      res.setHeader("Cache-Control", "private, no-store");
+      const favoriteAgents = await storage.getFavoriteAgentsByClient(clientId.data);
       res.status(200).json(favoriteAgents);
     } catch (error) {
       console.error('Error fetching favorite agents:', error);
@@ -4284,58 +4308,55 @@ export async function registerRoutes(app: Express, options?: {
     }
   });
 
-  app.post("/api/agency-agents", async (req, res) => {
+  app.post("/api/agency-agents", requireAuth, requireAgentUser, requireCsrfForStateChange, async (req, res) => {
+    const parsed = agencyMembershipSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Datos de afiliación inválidos" });
+    const membership = parsed.data;
     try {
-      const agentData = insertAgencyAgentSchema.parse(req.body);
-      const result = await storage.createAgencyAgent(agentData);
-
-      // Simulamos envío de correo (en un entorno real usaríamos un servicio de email)
-      console.log(`
------------------------------------
-ENVIANDO EMAIL DE INVITACIÓN:
-Para: ${agentData.agentEmail}
-Asunto: Bienvenido a Realista - Tu perfil ha sido añadido
-
-Contenido:
-Hola ${agentData.agentName},
-
-Un agente de tu agencia ha añadido tu perfil a Realista. 
-Sigue el siguiente link para acceder a tu cuenta:
-[Botón con link a la agencia]
-
-Gracias!
------------------------------------
-`);
-
-      res.status(201).json(result);
+      const user = req.user!;
+      if (!await canManageAgencyMembership(user, membership.agencyId, membership.role)) {
+        return res.status(403).json({ message: "No tienes permisos para gestionar esta agencia" });
+      }
+      const [agent] = await db.select({ id: agentTable.id }).from(agentTable).where(and(
+        "agentId" in membership ? eq(agentTable.id, membership.agentId) : eq(agentTable.email, membership.agentEmail),
+        isNull(agentTable.deletedAt),
+      ));
+      if (!agent) return res.status(404).json({ message: "Agente no encontrado" });
+      const result = await storage.addAgentToAgencyAtomic(membership.agencyId, agent.id, membership.role, user.id);
+      return res.status(201).json(result);
     } catch (error) {
-      console.error('Error creating agency agent:', error);
-      res.status(400).json({ message: "Invalid agent data" });
+      if ((error as { code?: string }).code === "23505") {
+        return res.status(409).json({ message: "La afiliación entra en conflicto con una afiliación existente" });
+      }
+      console.error("Error creating agency membership:", error);
+      return res.status(500).json({ message: "No se pudo crear la afiliación" });
     }
   });
 
-  app.delete("/api/agency-agents/:id", async (req, res) => {
+  app.delete("/api/agency-agents/:id", requireAuth, requireAgentUser, requireCsrfForStateChange, async (req, res) => {
+    const id = routeRecordId.safeParse(req.params.id);
+    const agencyId = routeRecordId.safeParse(req.query.agencyId);
+    const agentId = routeRecordId.safeParse(req.query.agentId);
+    const target = id.success
+      ? eq(agencyAgentTable.id, id.data)
+      : agencyId.success && agentId.success
+        ? and(eq(agencyAgentTable.agencyId, agencyId.data), eq(agencyAgentTable.agentId, agentId.data), isNull(agencyAgentTable.leftAt))
+        : undefined;
+    if (!target) return res.status(400).json({ message: "Se requiere id o agencyId+agentId válidos" });
     try {
-      const id = parseInt(req.params.id);
-      const agencyIdParam = req.query.agencyId;
-      const agentIdParam = req.query.agentId;
-      const agencyId = typeof agencyIdParam === "string" ? parseInt(agencyIdParam) : NaN;
-      const agentId = typeof agentIdParam === "string" ? parseInt(agentIdParam) : NaN;
-
-      if (!Number.isNaN(id) && id > 0) {
-        await storage.deleteAgencyAgent(id);
-        return res.status(204).send();
+      const [membership] = await db
+        .select({ id: agencyAgentTable.id, agencyId: agencyAgentTable.agencyId })
+        .from(agencyAgentTable)
+        .where(target);
+      if (!membership?.agencyId) return res.status(404).json({ message: "Afiliación no encontrada" });
+      if (!await canManageAgencyMembership(req.user!, membership.agencyId)) {
+        return res.status(403).json({ message: "No tienes permisos para gestionar esta agencia" });
       }
-
-      if (!Number.isNaN(agencyId) && agencyId > 0 && !Number.isNaN(agentId) && agentId > 0) {
-        await storage.deleteAgencyAgentByAgencyAndAgent(agencyId, agentId);
-        return res.status(204).send();
-      }
-
-      return res.status(400).json({ message: "Se requiere id o agencyId+agentId válidos" });
+      await storage.deleteAgencyAgent(membership.id, membership.agencyId);
+      return res.status(204).send();
     } catch (error) {
-      console.error('Error deleting agency agent:', error);
-      res.status(500).json({ message: "Failed to delete agency agent" });
+      console.error("Error deleting agency membership:", error);
+      return res.status(500).json({ message: "No se pudo eliminar la afiliación" });
     }
   });
 
@@ -5367,49 +5388,6 @@ Gracias!
     } catch (error) {
       console.error('Error fetching agency agents:', error);
       res.status(500).json({ message: "Failed to fetch agency agents" });
-    }
-  });
-
-  app.post("/api/agency-agents", async (req, res) => {
-    try {
-      console.log('Creating agency agent with data:', req.body);
-
-      // Validar los datos con el esquema
-      const agentData = insertAgencyAgentSchema.parse(req.body);
-
-      const result = await storage.createAgencyAgent(agentData);
-      console.log('Agency agent created successfully:', result);
-      res.status(201).json(result);
-    } catch (error) {
-      console.error('Error creating agency agent:', error);
-      res.status(400).json({ message: "Invalid agency agent data" });
-    }
-  });
-
-  app.delete("/api/agency-agents/:id", async (req, res) => {
-    try {
-      const id = parseInt(req.params.id);
-      const agencyIdParam = req.query.agencyId;
-      const agentIdParam = req.query.agentId;
-      const agencyId = typeof agencyIdParam === "string" ? parseInt(agencyIdParam) : NaN;
-      const agentId = typeof agentIdParam === "string" ? parseInt(agentIdParam) : NaN;
-
-      if (!Number.isNaN(id) && id > 0) {
-        console.log(`Deleting agency agent ${id}`);
-        await storage.deleteAgencyAgent(id);
-        return res.status(200).json({ message: "Agency agent deleted successfully" });
-      }
-
-      if (!Number.isNaN(agencyId) && agencyId > 0 && !Number.isNaN(agentId) && agentId > 0) {
-        console.log(`Deleting agency agent by pair agency=${agencyId}, agent=${agentId}`);
-        await storage.deleteAgencyAgentByAgencyAndAgent(agencyId, agentId);
-        return res.status(200).json({ message: "Agency agent deleted successfully" });
-      }
-
-      return res.status(400).json({ message: "Se requiere id o agencyId+agentId válidos" });
-    } catch (error) {
-      console.error('Error deleting agency agent:', error);
-      res.status(500).json({ message: "Failed to delete agency agent" });
     }
   });
 
