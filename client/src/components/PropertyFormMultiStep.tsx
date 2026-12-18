@@ -116,12 +116,11 @@ function getPropertyOptionLabel(value: string, t: (key: string) => string): stri
 function createStepSchemas(t: (key: string) => string) {
   const step1Schema = z.object({
     reference: z.string().optional(),
-    type: z.enum(propertyTypes, { required_error: t("propertyForm.validation.required") }),
+    type: z.enum(propertyTypes, { error: issue => issue.input === undefined ? t("propertyForm.validation.required") : undefined }),
     housingType: z.enum(housingTypes).optional().nullable(),
-    operationType: z.enum(["Venta", "Alquiler"], { required_error: t("propertyForm.validation.required") }),
+    operationType: z.enum(["Venta", "Alquiler"], { error: issue => issue.input === undefined ? t("propertyForm.validation.required") : undefined }),
     price: z.coerce.number({
-      required_error: t("propertyForm.validation.required"),
-      invalid_type_error: t("propertyForm.validation.required"),
+      error: t("propertyForm.validation.required"),
     }).min(1, t("propertyForm.validation.price_required")),
     bedrooms: z.coerce.number()
       .int(t("propertyForm.validation.integer"))
@@ -143,7 +142,7 @@ function createStepSchemas(t: (key: string) => string) {
     locality: z.string().optional(),
     streetName: z.string().optional(),
     streetNumber: z.string().optional(),
-    address: z.string({ required_error: t("propertyForm.validation.required") })
+    address: z.string({ error: issue => issue.input === undefined ? t("propertyForm.validation.required") : undefined })
       .min(1, t("propertyForm.validation.address_required")),
     latitude: z.number().optional().nullable(),
     longitude: z.number().optional().nullable(),
@@ -151,7 +150,7 @@ function createStepSchemas(t: (key: string) => string) {
     escalera: z.enum(escaleraOptions).nullable().optional(),
     planta: z.enum(plantaOptions).nullable().optional(),
     puerta: z.enum(puertaOptions).nullable().optional(),
-    neighborhood: z.string({ required_error: t("propertyForm.validation.required") })
+    neighborhood: z.string({ error: issue => issue.input === undefined ? t("propertyForm.validation.required") : undefined })
       .min(1, t("propertyForm.validation.neighborhood_required")),
     city: z.string().optional().nullable(),
     district: z.string().optional().nullable(),
@@ -175,12 +174,12 @@ function createStepSchemas(t: (key: string) => string) {
   });
 
   const step5Schema = step4Schema.extend({
-    title: z.string({ required_error: t("propertyForm.validation.required") })
+    title: z.string({ error: issue => issue.input === undefined ? t("propertyForm.validation.required") : undefined })
       .min(1, t("propertyForm.validation.title_required"))
       .refine(val => !val.includes("Borrador - Título pendiente"), {
         message: t("propertyForm.validation.title_custom"),
       }),
-    description: z.string({ required_error: t("propertyForm.validation.required") })
+    description: z.string({ error: issue => issue.input === undefined ? t("propertyForm.validation.required") : undefined })
       .min(1, t("propertyForm.validation.description_required"))
       .refine(val => !val.includes("Borrador - Información pendiente"), {
         message: t("propertyForm.validation.description_custom"),

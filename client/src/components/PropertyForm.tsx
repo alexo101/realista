@@ -170,15 +170,15 @@ const formSchema = z.object({
   city: z.string().optional().nullable(),
   district: z.string().optional().nullable(),
   type: z.enum(propertyTypes, {
-    required_error: "Selecciona el tipo de inmueble",
+    error: issue => issue.input === undefined ? "Selecciona el tipo de inmueble" : undefined,
   }),
   housingType: z.enum(housingTypes, {
-    required_error: "Selecciona el tipo de vivienda",
+    error: issue => issue.input === undefined ? "Selecciona el tipo de vivienda" : undefined,
   }).optional(),
   floor: z.enum(floorOptions).optional(),
   operationType: z.enum(["Venta", "Alquiler"]).optional().nullable(),
   price: z.preprocess(
-    (value) => (value === "" || value == null ? null : Number(value)),
+    (value: string | number | null | undefined) => (value === "" || value == null ? null : Number(value)),
     z.number().nullable().optional(),
   ),
   bedrooms: z.coerce.number()
@@ -191,7 +191,7 @@ const formSchema = z.object({
     .min(1, "Al menos 1")
     .optional()
     .nullable(),
-  superficie: z.coerce.number()
+  superficie: z.coerce.number<string | number>()
     .min(1, "Debe ser mayor que 0")
     .optional()
     .nullable(),
@@ -377,7 +377,7 @@ export function PropertyForm({
     }
   };
 
-  const form = useForm<z.infer<typeof formSchema>>({
+  const form = useForm<z.input<typeof formSchema>, undefined, z.output<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: {
       reference: initialData?.reference || "",
@@ -454,13 +454,14 @@ export function PropertyForm({
   };
 
   const watchedValues = form.watch();
+  const imageUrls = watchedValues.imageUrls ?? [];
 
   const autosaveFn = useCallback(
-    async (data: z.infer<typeof formSchema>) => {
-      const valid = await form.trigger();
-      if (!valid) {
+    async (values: z.input<typeof formSchema>) => {
+      if (!(await form.trigger())) {
         throw new Error("VALIDATION");
       }
+      const data = formSchema.parse(values);
       if (!data.type || !data.address || !data.neighborhood) {
         throw new Error("VALIDATION");
       }
@@ -1379,19 +1380,19 @@ export function PropertyForm({
                 multiple={true}
                 maxFiles={20}
                 totalLimit={100}
-                currentImageCount={(form.watch("imageUrls") || []).length}
+                currentImageCount={imageUrls.length}
                 className="mb-6"
               />
 
-              {form.watch("imageUrls") && form.watch("imageUrls").length > 0 && (
+              {imageUrls.length > 0 && (
                 <div>
                   <h3 className="text-lg font-semibold mb-4">{t("propertyForm.section.organize_images")}</h3>
                   <p className="text-sm text-muted-foreground mb-4">
                     {t("propertyForm.help.organize_images")}
                   </p>
                   <DraggableImageGallery
-                    images={form.watch("imageUrls")}
-                    mainImageIndex={form.watch("mainImageIndex")}
+                    images={imageUrls}
+                    mainImageIndex={watchedValues.mainImageIndex ?? -1}
                     onChange={handleImageUrlChange}
                   />
                 </div>

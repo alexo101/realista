@@ -120,7 +120,7 @@ const VALID_SECTIONS = [
 type DashboardSection = typeof VALID_SECTIONS[number];
 
 function optionalNumber() {
-  return z.preprocess((value) => {
+  return z.preprocess((value: string | number | null | undefined) => {
     if (value === null || value === undefined || value === "" || Number.isNaN(value)) {
       return undefined;
     }
@@ -159,7 +159,8 @@ function createClientProfileSchema(t: (key: string) => string) {
   });
 }
 
-type ClientProfileFormData = z.infer<ReturnType<typeof createClientProfileSchema>>;
+type ClientProfileFormInput = z.input<ReturnType<typeof createClientProfileSchema>>;
+type ClientProfileFormData = z.output<ReturnType<typeof createClientProfileSchema>>;
 
 
 export default function ClientProfile() {
@@ -262,7 +263,7 @@ export default function ClientProfile() {
   });
 
   // Form initialization
-  const form = useForm<ClientProfileFormData>({
+  const form = useForm<ClientProfileFormInput, undefined, ClientProfileFormData>({
     resolver: zodResolver(clientProfileSchema),
     defaultValues: {
       name: user?.name || "",
@@ -329,7 +330,7 @@ export default function ClientProfile() {
     setFormReady(true);
   }, [clientProfileData, isLoadingProfile, user, form]);
 
-  const saveProfile = useCallback(async (data: ClientProfileFormData) => {
+  const saveProfile = useCallback(async (data: ClientProfileFormInput) => {
     if (!user?.id) {
       throw new Error("NO_USER");
     }
@@ -394,14 +395,7 @@ export default function ClientProfile() {
 
   const watchedValues = form.watch();
 
-  const autosaveFn = useCallback(
-    async (data: ClientProfileFormData) => {
-      await saveProfile(data);
-    },
-    [saveProfile],
-  );
-
-  const { savedFields } = useAutosave(watchedValues, autosaveFn, {
+  const { savedFields } = useAutosave(watchedValues, saveProfile, {
     enabled: formReady && currentSection === "perfil",
   });
 

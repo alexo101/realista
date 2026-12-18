@@ -12,7 +12,7 @@ export const agentDraftSchema = z.object({
   influenceNeighborhoods: z.array(z.string().max(120)).max(100).nullable().optional(),
   yearsOfExperience: z.number().int().min(0).max(100).nullable().optional(),
   languagesSpoken: z.array(z.string().max(80)).max(50).nullable().optional(),
-  socialMedia: z.record(z.string().max(2048)).nullable().optional(),
+  socialMedia: z.record(z.string(), z.string().max(2048)).nullable().optional(),
 }).strict();
 export const agencyDraftSchema = z.object({
   agencyName: z.string().trim().min(1).max(200).optional(),

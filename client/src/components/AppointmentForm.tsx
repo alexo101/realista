@@ -74,13 +74,13 @@ const commonTimes = [
 // Esquema para la validación del formulario
 const appointmentSchema = z.object({
   type: z.string({
-    required_error: "El tipo de cita es obligatorio",
+    error: issue => issue.input === undefined ? "El tipo de cita es obligatorio" : undefined,
   }),
   date: z.date({
-    required_error: "La fecha es obligatoria",
+    error: issue => issue.input === undefined ? "La fecha es obligatoria" : undefined,
   }),
   time: z.string({
-    required_error: "La hora es obligatoria",
+    error: issue => issue.input === undefined ? "La hora es obligatoria" : undefined,
   }),
   propertyUuid: z.string().uuid().optional(),
   comments: z.string().optional(),

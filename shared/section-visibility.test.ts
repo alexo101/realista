@@ -40,6 +40,7 @@ describe("section visibility", () => {
     assert.equal(sectionVisibilityPatchSchema.safeParse({ calendar: false }).success, true);
     assert.equal(sectionVisibilityPatchSchema.safeParse({}).success, false);
     assert.equal(sectionVisibilityPatchSchema.safeParse({ unknown: true }).success, false);
+    assert.equal(sectionVisibilityPatchSchema.safeParse({ calendar: false, unknown: true }).success, false);
     assert.equal(sectionVisibilityPatchSchema.safeParse({ calendar: "off" }).success, false);
   });
 
