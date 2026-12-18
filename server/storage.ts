@@ -60,7 +60,6 @@ import {
   type InsertProperty,
   type InsertClient,
   type InsertNeighborhoodRating,
-  type InsertAgencyAgent,
   type InsertAppointment,
   type InsertInquiry,
   type InsertReview,
@@ -231,9 +230,7 @@ export interface IStorage {
 
   // Agency Agents
   getAgencyAgents(agencyId: number): Promise<User[]>;
-  createAgencyAgent(agentData: InsertAgencyAgent): Promise<AgencyAgent>;
-  deleteAgencyAgent(id: number): Promise<void>;
-  deleteAgencyAgentByAgencyAndAgent(agencyId: number, agentId: number): Promise<void>;
+  deleteAgencyAgent(id: number, agencyId: number): Promise<void>;
   removeAgentCompletelyFromPlatform(params: {
     agencyId: number;
     targetAgentId: number;
@@ -337,7 +334,9 @@ export interface IStorage {
   isConversationPinned(userType: string, userId: number, userEmail: string | null, inquiryId: number): Promise<boolean>;
 
   // Client favorite agents
-  getFavoriteAgentsByClient(clientId: number): Promise<User[]>;
+  getFavoriteAgentsByClient(clientId: number): Promise<Array<Pick<User,
+    "id" | "slug" | "name" | "surname" | "avatar" | "yearsOfExperience" | "influenceNeighborhoods" | "description" | "languagesSpoken"
+  >>>;
   toggleFavoriteAgent(clientId: number, agentId: number): Promise<boolean>;
   isFavoriteAgent(clientId: number, agentId: number): Promise<boolean>;
   getBatchFavoriteAgentStatus(clientId: number, agentIds: number[]): Promise<{ [key: number]: boolean }>;
@@ -1900,42 +1899,10 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
-  async createAgencyAgent(agentData: InsertAgencyAgent): Promise<AgencyAgent> {
-    // Fetch UUIDs for agent and agency before inserting
-    const [agent] = await db.select({ uuid: agents.uuid }).from(agents).where(eq(agents.id, agentData.agentId));
-    const [agency] = await db.select({ uuid: agencies.uuid }).from(agencies).where(and(eq(agencies.id, agentData.agencyId), isNull(agencies.deletedAt)));
-    
-    if (!agent) throw new Error('Agent not found');
-    if (!agency) throw new Error('Agency not found');
-    
-    const [newAgent] = await db
-      .insert(agencyAgents)
-      .values({
-        ...agentData,
-        agentUuid: agent.uuid,
-        agencyUuid: agency.uuid,
-      })
-      .returning();
-    return newAgent;
-  }
-
-  async deleteAgencyAgent(id: number): Promise<void> {
-    await db.delete(agencyAgents).where(and(eq(agencyAgents.id, id), sql`EXISTS (
+  async deleteAgencyAgent(id: number, agencyId: number): Promise<void> {
+    await db.delete(agencyAgents).where(and(eq(agencyAgents.id, id), eq(agencyAgents.agencyId, agencyId), sql`EXISTS (
       SELECT 1 FROM agencies WHERE agencies.id = ${agencyAgents.agencyId} AND agencies.deleted_at IS NULL
     )`));
-  }
-
-  async deleteAgencyAgentByAgencyAndAgent(agencyId: number, agentId: number): Promise<void> {
-    await db
-      .delete(agencyAgents)
-      .where(
-        and(
-          eq(agencyAgents.agencyId, agencyId),
-          eq(agencyAgents.agentId, agentId),
-          isNull(agencyAgents.leftAt),
-          sql`EXISTS (SELECT 1 FROM agencies WHERE agencies.id = ${agencyAgents.agencyId} AND agencies.deleted_at IS NULL)`,
-        ),
-      );
   }
 
   async removeAgentCompletelyFromPlatform(params: {
@@ -3418,21 +3385,18 @@ export class DatabaseStorage implements IStorage {
     return pinned.length > 0;
   }
 
-  async getFavoriteAgentsByClient(clientId: number): Promise<User[]> {
+  async getFavoriteAgentsByClient(clientId: number) {
     const favorites = await db
       .select({
         id: agents.id,
-        email: agents.email,
-        password: agents.password,
+        slug: agents.slug,
         name: agents.name,
         surname: agents.surname,
         avatar: agents.avatar,
-        createdAt: agents.createdAt,
         yearsOfExperience: agents.yearsOfExperience,
         influenceNeighborhoods: agents.influenceNeighborhoods,
         description: agents.description,
         languagesSpoken: agents.languagesSpoken,
-        isAdmin: agents.isAdmin,
       })
       .from(clientFavoriteAgents)
       .innerJoin(agents, eq(clientFavoriteAgents.agentId, agents.id))

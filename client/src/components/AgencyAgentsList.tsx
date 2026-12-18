@@ -13,11 +13,10 @@ import { useUser } from "@/contexts/user-context";
 // Tipo de agente de agencia
 type AgencyAgent = {
   id: number;
-  agencyId: number;
-  agentName: string;
-  agentSurname: string;
-  agentEmail: string;
-  createdAt: string;
+  agencyAgentId: number;
+  name: string | null;
+  surname: string | null;
+  email: string;
 };
 
 type AgencyAgentsListProps = {
@@ -35,8 +34,7 @@ export function AgencyAgentsList({ hideAddButton = false, agencyId }: AgencyAgen
     queryKey: ["/api/agency-agents", agencyId],
     queryFn: async () => {
       if (!agencyId) return [];
-      const response = await apiRequest("GET", `/api/agency-agents/${agencyId}`);
-      return response.json();
+      return apiRequest("GET", `/api/agency-agents/${agencyId}`);
     },
     enabled: !!agencyId, // Solo hacer la consulta si hay un ID de agencia
   });
@@ -78,6 +76,7 @@ export function AgencyAgentsList({ hideAddButton = false, agencyId }: AgencyAgen
       {!hideAddButton && (
         <div className="flex justify-between items-center mb-4">
           <Button 
+            type="button"
             onClick={() => setIsFormOpen(true)}
             size="sm"
             className="agency-agents-list-button"
@@ -109,17 +108,18 @@ export function AgencyAgentsList({ hideAddButton = false, agencyId }: AgencyAgen
                   <div>
                     <CardTitle className="flex items-center text-sm"> {/* Reduced font size */}
                       <UserCircle className="mr-2 h-5 w-5" />
-                      {agent.agentName} {agent.agentSurname}
+                      {agent.name} {agent.surname}
                     </CardTitle>
                     <CardDescription className="flex items-center mt-1 text-sm"> {/* Reduced font size */}
                       <Mail className="mr-2 h-4 w-4" />
-                      {agent.agentEmail}
+                      {agent.email}
                     </CardDescription>
                   </div>
                   <Button 
+                    type="button"
                     variant="ghost"
                     size="icon"
-                    onClick={() => handleDeleteAgent(agent.id)}
+                    onClick={() => handleDeleteAgent(agent.agencyAgentId)}
                   >
                     <Trash2 className="h-4 w-4 text-red-500" />
                   </Button>

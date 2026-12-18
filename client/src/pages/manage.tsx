@@ -1936,27 +1936,12 @@ export default function ManagePage() {
                 </div>
 
                 {/* Componente de gestión de agentes para agencias */}
-                {user && !user.isAgent && (
+                {user?.isAdmin && currentAgency && (
                   <div className="pt-4 pb-2 border-t border-gray-200">
                     <div className="flex justify-between items-center mb-4">
                       <h3 className="text-lg font-medium">{t("manage.agency.agents_title")}</h3>
-                      <Button 
-                        onClick={() => {
-                          // Obtener referencia al componente AgencyAgentsList
-                          const agencyAgentsListElement = document.querySelector('.agency-agents-list-button');
-                          // Simular clic en el botón de añadir agente
-                          agencyAgentsListElement?.dispatchEvent(new MouseEvent('click', {
-                            bubbles: true,
-                            cancelable: true,
-                            view: window
-                          }));
-                        }}
-                        size="sm"
-                      >
-                        <Plus className="mr-2 h-4 w-4" /> {t("manage.agency.add_agent")}
-                      </Button>
                     </div>
-                    <AgencyAgentsList hideAddButton={true} agencyId={user?.id || 0} />
+                    <AgencyAgentsList agencyId={currentAgency.id} />
                   </div>
                 )}
 
