@@ -1,3 +1,4 @@
+import { fetchPropertyList } from "@/lib/property-list";
 import { sessionFetch } from "@/lib/queryClient";
 import { useState } from "react";
 import { useParams, useLocation } from "wouter";
@@ -160,11 +161,7 @@ export function AgentReviewFlow({ agentId, isOpen, onClose }: AgentReviewFlowPro
   const { data: properties, isLoading: isLoadingProperties } = useQuery<Property[]>({
     queryKey: ['/api/agents', agentId, 'properties'],
     queryFn: async () => {
-      const response = await fetch(`/api/agents/${agentId}/properties`);
-      if (!response.ok) {
-        throw new Error("Failed to fetch properties");
-      }
-      return response.json();
+      return fetchPropertyList(`/api/agents/${agentId}/properties`);
     },
     enabled: isOpen && step === 'propertySelection'
   });

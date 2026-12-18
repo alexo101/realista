@@ -1,3 +1,4 @@
+import { fetchPropertyList } from "@/lib/property-list";
 import { useState, useEffect } from "react";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -123,11 +124,7 @@ export function AppointmentForm({ clientId, appointment, onSave, onCancel }: App
   const { data: properties = [] } = useQuery<Property[]>({
     queryKey: ['/api/properties', { agentId }],
     queryFn: async () => {
-      const res = await apiRequest(
-        'GET',
-        `/api/properties?agentId=${agentId}`
-      );
-      return res.json();
+      return fetchPropertyList(`/api/properties?agentId=${agentId}`);
     },
     enabled: !!agentId
   });

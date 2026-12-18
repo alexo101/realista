@@ -1,3 +1,4 @@
+import { fetchPropertyList } from "@/lib/property-list";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { format } from "date-fns";
@@ -44,7 +45,7 @@ interface TimelineEvent {
   eventType?: string;
   property?: {
     uuid: string;
-    reference: string;
+    reference?: string;
     address: string;
   };
 }
@@ -122,9 +123,7 @@ export function ClientHistoryTimeline({
     queryKey: ["/api/agencies", agent?.agencyId, "properties"],
     enabled: !!agent?.agencyId,
     queryFn: async () => {
-      const response = await fetch(`/api/agencies/${agent?.agencyId}/properties`);
-      if (!response.ok) throw new Error("Failed to fetch agency properties");
-      return response.json();
+      return fetchPropertyList<{ uuid: string; address: string; reference?: string }>(`/api/agencies/${agent?.agencyId}/properties`);
     },
   });
 

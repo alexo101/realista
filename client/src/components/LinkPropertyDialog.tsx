@@ -1,3 +1,4 @@
+import { fetchPropertyList } from "@/lib/property-list";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
@@ -54,9 +55,7 @@ export function LinkPropertyDialog({
       const url = agencyId
         ? `/api/properties?agencyId=${agencyId}&forLinking=true`
         : `/api/properties?agentId=${agentId}&forLinking=true`;
-      const response = await fetch(url, { credentials: "include" });
-      if (!response.ok) throw new Error("Failed to fetch properties");
-      return response.json();
+      return fetchPropertyList(url);
     },
     enabled: open && Boolean(agentId || agencyId),
   });

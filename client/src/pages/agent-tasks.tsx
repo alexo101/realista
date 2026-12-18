@@ -1,3 +1,4 @@
+import { fetchPropertyList } from "@/lib/property-list";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -79,9 +80,7 @@ export function AgentTasks({ agentId, agentName }: { agentId: number; agentName:
     enabled: agent !== undefined,
     queryFn: async () => {
       const url = agent?.agencyId ? `/api/agencies/${agent.agencyId}/properties` : `/api/agents/${agentId}/properties`;
-      const response = await fetch(url);
-      if (!response.ok) throw new Error("Failed to fetch properties");
-      return response.json();
+      return fetchPropertyList(url);
     },
   });
 

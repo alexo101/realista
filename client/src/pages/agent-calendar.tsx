@@ -1,3 +1,4 @@
+import { fetchPropertyList } from "@/lib/property-list";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -146,9 +147,7 @@ export function AgentCalendar({ agentId }: AgentCalendarProps) {
     queryKey: ["/api/agencies", agent?.agencyId, "properties"],
     enabled: !!agent?.agencyId,
     queryFn: async () => {
-      const response = await fetch(`/api/agencies/${agent?.agencyId}/properties`);
-      if (!response.ok) throw new Error("Failed to fetch agency properties");
-      return response.json();
+      return fetchPropertyList<{ uuid: string; address: string }>(`/api/agencies/${agent?.agencyId}/properties`);
     },
   });
 

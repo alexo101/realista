@@ -1,4 +1,5 @@
-import { sessionFetch } from "@/lib/queryClient";
+import { apiRequest, sessionFetch } from "@/lib/queryClient";
+import { type Page, type ThreadCursor, useConversationHistory } from "@/hooks/use-conversation-history";
 import { useState, useEffect, useRef, type MouseEvent } from "react";
 import { useUser } from "@/contexts/user-context";
 import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -48,14 +49,13 @@ interface Conversation {
   clientName: string;
   clientEmail: string;
   clientPhone: string;
-  propertyId: number;
+  propertyId: string | null;
   propertyTitle: string;
   propertyAddress: string;
   lastMessage: string;
   lastMessageTime: string;
   unreadCount: number;
   status: 'active' | 'closed';
-  messages: Message[];
 }
 
 export function ConversationalMessages() {
@@ -65,6 +65,8 @@ export function ConversationalMessages() {
   const { t } = useLanguage();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedConversation, setSelectedConversation] = useState<Conversation | null>(null);
+  const [nextThreadCursor, setNextThreadCursor] = useState<ThreadCursor | null>(null);
+  const history = useConversationHistory<Message>(selectedConversation?.id);
   const [searchTerm, setSearchTerm] = useState("");
   const [newMessage, setNewMessage] = useState("");
   const [loading, setLoading] = useState(true);
@@ -81,68 +83,41 @@ export function ConversationalMessages() {
 
   useEffect(() => {
     scrollToBottom();
-  }, [selectedConversation?.messages]);
+  }, [selectedConversation?.id, history.latest]);
 
   // Load conversations and pinned conversations with polling for status updates
   useEffect(() => {
     if (user?.id) {
-      fetchConversations();
-      fetchPinnedConversations();
-      
-      // Poll every 30 seconds to get updated message statuses
-      const pollInterval = setInterval(() => {
-        refreshConversations();
-      }, 30000);
-      
-      return () => clearInterval(pollInterval);
+      void loadThreads();
+      void fetchPinnedConversations();
     }
   }, [user?.id]);
 
-  const fetchConversations = async () => {
+  useEffect(() => {
+    if (!user?.id) return;
+    const interval = setInterval(() => {
+      void loadThreads(undefined, true);
+    }, 30_000);
+    return () => clearInterval(interval);
+  }, [user?.id]);
+
+  const loadThreads = async (cursor?: ThreadCursor, refresh = false) => {
     try {
-      setLoading(true);
-      const response = await fetch(`/api/conversations/agent/${user!.id}`);
-      
-      if (!response.ok) {
-        throw new Error(t("messages.load_error"));
-      }
-      
-      const data = await response.json();
-      setConversations(data);
-    } catch (error) {
-      console.error("Error al cargar conversaciones:", error);
-      toast({
-        title: t("common.error"),
-        description: t("messages.load_error"),
-        variant: "destructive",
+      const query = cursor ? `?${new URLSearchParams({ beforeActivity: cursor.activity, beforeId: String(cursor.id) })}` : "";
+      const page = await apiRequest("GET", `/api/conversations/agent/${user!.id}${query}`) as Page<Conversation>;
+      setConversations(current => {
+        if (!cursor && !refresh) return page.items;
+        const byId = new Map(current.map(item => [item.id, item]));
+        for (const item of page.items) byId.set(item.id, item);
+        return Array.from(byId.values());
       });
+      if (!refresh) setNextThreadCursor(page.nextCursor);
+    } catch {
+      if (!refresh) toast({ title: t("common.error"), description: t("messages.load_error"), variant: "destructive" });
     } finally {
       setLoading(false);
     }
   };
-  
-  // Silent refresh without loading state (for polling)
-  const refreshConversations = async () => {
-    try {
-      const response = await fetch(`/api/conversations/agent/${user!.id}`);
-      if (response.ok) {
-        const data = await response.json();
-        setConversations(data);
-        
-        // Update selected conversation if it exists
-        if (selectedConversation) {
-          const updated = data.find((c: Conversation) => c.id === selectedConversation.id);
-          if (updated) {
-            setSelectedConversation(updated);
-          }
-        }
-      }
-    } catch (error) {
-      console.error("Error refreshing conversations:", error);
-    }
-  };
-
-  // Fetch pinned conversations
   const fetchPinnedConversations = async () => {
     try {
       const response = await fetch(`/api/conversations/pinned?userType=agent&userId=${user!.id}&userEmail=null`);
@@ -258,13 +233,7 @@ export function ConversationalMessages() {
     // Update local message status to 'read' for client's messages
     setConversations(prev => prev.map(conv => {
       if (conv.id === conversation.id) {
-        return {
-          ...conv,
-          messages: conv.messages.map(msg => ({
-            ...msg,
-            status: msg.senderType === 'client' ? 'read' as const : msg.status
-          }))
-        };
+        return { ...conv, unreadCount: 0 };
       }
       return conv;
     }));
@@ -273,6 +242,7 @@ export function ConversationalMessages() {
   // Handle back button on mobile
   const handleMobileBack = () => {
     setMobileShowChat(false);
+    setSelectedConversation(null);
   };
 
   // Send message
@@ -296,18 +266,7 @@ export function ConversationalMessages() {
         throw new Error(t("messages.send_error"));
       }
 
-      const newMsg = await response.json();
-      
-      // Update conversation with new message
-      setSelectedConversation(prev => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          messages: [...prev.messages, newMsg],
-          lastMessage: newMessage,
-          lastMessageTime: new Date().toISOString()
-        };
-      });
+      await history.refresh();
 
       // Update conversations list
       setConversations(prev => 
@@ -445,6 +404,9 @@ export function ConversationalMessages() {
             </div>
             
             <div className="overflow-y-auto flex-1 min-h-0" data-tour="mensajes-list">
+              {nextThreadCursor !== null && (
+                <Button variant="ghost" onClick={() => void loadThreads(nextThreadCursor)}>{t("messages.load_more_threads")}</Button>
+              )}
               {filteredConversations.length === 0 ? (
                 <div className="p-4 text-center text-gray-500 text-sm md:text-base">
                   {searchTerm ? t("messages.no_results") : t("messages.empty")}
@@ -568,7 +530,11 @@ export function ConversationalMessages() {
 
                 {/* Messages */}
                 <div className="flex-1 overflow-y-auto p-3 md:p-4 space-y-3 md:space-y-4">
-                  {selectedConversation.messages.map((message) => (
+                  {history.nextBefore !== null && (
+                    <Button variant="ghost" onClick={() => void history.loadOlder()} disabled={history.loadingOlder}>{t(history.olderError ? "messages.load_error" : "messages.load_older")}</Button>
+                  )}
+                  {history.error && <Button variant="ghost" onClick={() => void history.refresh()}>{t("messages.load_error")}</Button>}
+                  {history.messages.map((message) => (
                     <div
                       key={message.id}
                       className={`flex ${message.senderType === 'agent' ? 'justify-end' : 'justify-start'}`}

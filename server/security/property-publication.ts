@@ -35,6 +35,17 @@ export function publicPropertyDto(property: Partial<Property>) {
   };
 }
 
+export function publicPropertyListDto(property: Partial<Property>) {
+  const { uuid, slug, title, neighborhood, district, city, type, operationType, housingType,
+    propertyCondition, availability, floor, features, price, previousPrice, bedrooms, bathrooms,
+    superficie, imageUrls, mainImageIndex, createdAt, agentId, agencyId } = property;
+  return { uuid, slug, title, neighborhood, district, city, type, operationType, housingType,
+    propertyCondition, availability, floor, features, price, previousPrice, bedrooms, bathrooms,
+    superficie, imageUrls, mainImageIndex, createdAt, agentId, agencyId,
+    address: property.hideAddress === false ? property.address : neighborhood,
+  };
+}
+
 function approximatePropertyLocation(uuid: string, latitude: number, longitude: number) {
   const seed = uuid.split("").reduce((hash, char) => Math.imul(hash ^ char.charCodeAt(0), 16777619), 2166136261) >>> 0;
   const cell = 0.01;

@@ -1,4 +1,5 @@
 import { Switch, Route, Redirect } from "wouter";
+import { lazy, Suspense } from "react";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -9,31 +10,32 @@ import { RouteTransitionProvider } from "@/contexts/route-transition-context";
 import { GlobalLoadingOverlay } from "@/components/GlobalLoadingOverlay";
 import { CookieBanner } from "@/components/CookieBanner";
 import Home from "@/pages/home";
-import Search from "@/pages/search";
-import Property from "@/pages/property";
-import Manage from "@/pages/manage";
-import NeighborhoodResults from "@/pages/neighborhood-results";
-import AgentProfile from "@/pages/agent-profile";
-import AgencyProfile from "@/pages/agency-profile";
 import NotFound from "@/pages/not-found";
 import LoginPage from "@/pages/login";
 import ForgotPasswordPage from "@/pages/forgot-password";
 import ResetPasswordPage from "@/pages/reset-password";
 import RegisterPage from "@/pages/register";
 import ClientRegisterPage from "@/pages/client-register";
-import ClientProfile from "@/pages/client-profile";
 import PreferencesPage from "@/pages/preferences";
 import RealistaPro from "@/pages/RealistaPro";
 import ClaimProfilePage from "@/pages/claim-profile";
 import { ClaimSetupPage } from "@/components/ClaimApproval";
-import NetworkAdmin from "@/pages/network-admin";
 import ConfirmReview from "@/pages/confirm-review";
-import SuperAdminPage from "@/pages/super-admin";
 import AvisoLegal from "@/pages/aviso-legal";
 import PoliticaPrivacidad from "@/pages/politica-privacidad";
 import PoliticaCookies from "@/pages/politica-cookies";
 import TerminosCondiciones from "@/pages/terminos-condiciones";
 import { SeoMetadata } from "@/components/SeoMetadata";
+
+const Search = lazy(() => import("@/pages/search"));
+const Property = lazy(() => import("@/pages/property"));
+const Manage = lazy(() => import("@/pages/manage"));
+const NeighborhoodResults = lazy(() => import("@/pages/neighborhood-results"));
+const AgentProfile = lazy(() => import("@/pages/agent-profile"));
+const AgencyProfile = lazy(() => import("@/pages/agency-profile"));
+const ClientProfile = lazy(() => import("@/pages/client-profile"));
+const NetworkAdmin = lazy(() => import("@/pages/network-admin"));
+const SuperAdminPage = lazy(() => import("@/pages/super-admin"));
 
 function FreeClaimRedirect() {
   return <Redirect to="/realista-pro#reclamar-perfil" />;
@@ -130,7 +132,9 @@ function App() {
           <RouteTransitionProvider>
             <SeoMetadata />
             <Navbar />
-            <Router />
+            <Suspense fallback={<div role="status" aria-busy="true" className="min-h-screen animate-pulse bg-muted/30" />}>
+              <Router />
+            </Suspense>
             <CookieBanner />
             <GlobalLoadingOverlay />
             <Toaster />

@@ -1,3 +1,4 @@
+import { fetchPropertyList } from "@/lib/property-list";
 import { sessionFetch } from "@/lib/queryClient";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -137,11 +138,7 @@ export function AgencyReviewFlow({ agencyId, agencyName, isOpen, onClose }: Agen
   const { data: properties, isLoading: isLoadingProperties } = useQuery<Property[]>({
     queryKey: [`/api/agencies/${agencyId}/properties`],
     queryFn: async () => {
-      const response = await fetch(`/api/agencies/${agencyId}/properties`);
-      if (!response.ok) {
-        throw new Error("Failed to fetch properties");
-      }
-      return response.json();
+      return fetchPropertyList(`/api/agencies/${agencyId}/properties`);
     },
     enabled: isOpen && step === 'propertySelection'
   });

@@ -1,4 +1,5 @@
-import { sessionFetch } from "@/lib/queryClient";
+import { apiRequest, sessionFetch } from "@/lib/queryClient";
+import { type Page, type ThreadCursor, useConversationHistory } from "@/hooks/use-conversation-history";
 import { useState, useEffect, useRef } from "react";
 import { useUser } from "@/contexts/user-context";
 import { Button } from "@/components/ui/button";
@@ -43,14 +44,13 @@ interface ClientConversation {
   agentAvatar?: string;
   agencyName?: string;
   agencyLogo?: string;
-  propertyId: number;
+  propertyId: string | null;
   propertyTitle: string;
   propertyAddress: string;
   lastMessage: string;
   lastMessageTime: string;
   status: string;
   unreadCount?: number;
-  messages: Message[];
 }
 
 export function ClientConversationalMessages() {
@@ -60,6 +60,8 @@ export function ClientConversationalMessages() {
   const dateLocale = { es, en: enUS, fr, it }[language] ?? es;
   const [conversations, setConversations] = useState<ClientConversation[]>([]);
   const [selectedConversation, setSelectedConversation] = useState<ClientConversation | null>(null);
+  const [nextThreadCursor, setNextThreadCursor] = useState<ThreadCursor | null>(null);
+  const history = useConversationHistory<Message>(selectedConversation?.id);
   const [searchTerm, setSearchTerm] = useState("");
   const [newMessage, setNewMessage] = useState("");
   const [loading, setLoading] = useState(true);
@@ -74,60 +76,38 @@ export function ClientConversationalMessages() {
 
   useEffect(() => {
     scrollToBottom();
-  }, [selectedConversation?.messages]);
+  }, [selectedConversation?.id, history.latest]);
 
   useEffect(() => {
-    if (user?.email && user?.isClient) {
-      fetchConversations();
-      fetchPinnedConversations();
-      
-      const pollInterval = setInterval(() => {
-        refreshConversations();
-      }, 30000);
-      
-      return () => clearInterval(pollInterval);
+    if (user?.email && user.isClient) {
+      void loadThreads();
+      void fetchPinnedConversations();
     }
   }, [user?.email, user?.isClient]);
 
-  const fetchConversations = async () => {
+  useEffect(() => {
+    if (!user?.email) return;
+    const interval = setInterval(() => {
+      void loadThreads(undefined, true);
+    }, 30_000);
+    return () => clearInterval(interval);
+  }, [user?.email]);
+
+  const loadThreads = async (cursor?: ThreadCursor, refresh = false) => {
     try {
-      setLoading(true);
-      const response = await fetch(`/api/conversations/client/${encodeURIComponent(user!.email)}`);
-      
-      if (!response.ok) {
-        throw new Error(t("messages.load_error"));
-      }
-      
-      const data = await response.json();
-      setConversations(data);
-    } catch (error) {
-      console.error("Error al cargar conversaciones:", error);
-      toast({
-        title: t("common.error"),
-        description: t("messages.load_error"),
-        variant: "destructive",
+      const query = cursor ? `?${new URLSearchParams({ beforeActivity: cursor.activity, beforeId: String(cursor.id) })}` : "";
+      const page = await apiRequest("GET", `/api/conversations/client/${encodeURIComponent(user!.email)}${query}`) as Page<ClientConversation>;
+      setConversations(current => {
+        if (!cursor && !refresh) return page.items;
+        const byId = new Map(current.map(item => [item.id, item]));
+        for (const item of page.items) byId.set(item.id, item);
+        return Array.from(byId.values());
       });
+      if (!refresh) setNextThreadCursor(page.nextCursor);
+    } catch {
+      if (!refresh) toast({ title: t("common.error"), description: t("messages.load_error"), variant: "destructive" });
     } finally {
       setLoading(false);
-    }
-  };
-  
-  const refreshConversations = async () => {
-    try {
-      const response = await fetch(`/api/conversations/client/${encodeURIComponent(user!.email)}`);
-      if (response.ok) {
-        const data = await response.json();
-        setConversations(data);
-        
-        if (selectedConversation) {
-          const updated = data.find((c: ClientConversation) => c.id === selectedConversation.id);
-          if (updated) {
-            setSelectedConversation(updated);
-          }
-        }
-      }
-    } catch (error) {
-      console.error("Error refreshing conversations:", error);
     }
   };
 
@@ -239,14 +219,7 @@ export function ClientConversationalMessages() {
     
     setConversations(prev => prev.map(conv => {
       if (conv.id === conversation.id) {
-        return {
-          ...conv,
-          unreadCount: 0,
-          messages: conv.messages.map(msg => ({
-            ...msg,
-            status: !isOwnMessage(conversation, msg.senderType) ? 'read' as const : msg.status
-          }))
-        };
+        return { ...conv, unreadCount: 0 };
       }
       return conv;
     }));
@@ -276,17 +249,7 @@ export function ClientConversationalMessages() {
         throw new Error(t("messages.send_error"));
       }
 
-      const newMsg = await response.json();
-      
-      setSelectedConversation(prev => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          messages: [...prev.messages, newMsg],
-          lastMessage: newMessage,
-          lastMessageTime: new Date().toISOString()
-        };
-      });
+      await history.refresh();
 
       setConversations(prev => 
         prev.map(conv => 
@@ -372,15 +335,7 @@ export function ClientConversationalMessages() {
     return name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2);
   };
 
-  const getUnreadCount = (conversation: ClientConversation) => {
-    if (conversation.unreadCount !== undefined) {
-      return conversation.unreadCount;
-    }
-    const incomingType = conversation.viewerRole === "owner" ? "client" : "agent";
-    return conversation.messages.filter(
-      m => m.senderType === incomingType && !m.isRead
-    ).length;
-  };
+  const getUnreadCount = (conversation: ClientConversation) => conversation.unreadCount ?? 0;
 
   if (loading) {
     return (
@@ -409,6 +364,9 @@ export function ClientConversationalMessages() {
       </div>
       
       <div className="divide-y flex-1 overflow-y-auto">
+        {nextThreadCursor !== null && (
+          <Button variant="ghost" onClick={() => void loadThreads(nextThreadCursor)}>{t("messages.load_more_threads")}</Button>
+        )}
         {filteredConversations.length === 0 ? (
           <div className="p-8 text-center">
             <MessageCircle className="h-12 w-12 text-gray-300 mx-auto mb-4" />
@@ -538,7 +496,11 @@ export function ClientConversationalMessages() {
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 md:p-4 space-y-3 bg-gray-50">
-          {selectedConversation.messages.map((message) => (
+          {history.nextBefore !== null && (
+            <Button variant="ghost" onClick={() => void history.loadOlder()} disabled={history.loadingOlder}>{t(history.olderError ? "messages.load_error" : "messages.load_older")}</Button>
+          )}
+          {history.error && <Button variant="ghost" onClick={() => void history.refresh()}>{t("messages.load_error")}</Button>}
+          {history.messages.map((message) => (
             <div
               key={message.id}
               className={`flex ${isOwnMessage(selectedConversation, message.senderType) ? 'justify-end' : 'justify-start'}`}

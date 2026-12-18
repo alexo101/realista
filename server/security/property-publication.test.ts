@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isPublicProperty, publicPropertyDto } from "./property-publication";
+import { isPublicProperty, publicPropertyDto, publicPropertyListDto } from "./property-publication";
 
 test("legacy listings are grandfathered only if active and not drafts", () => {
   const legacy = { isActive: true, isDraft: false, moderationRevision: null, moderationStatus: "pending" };
@@ -38,4 +38,20 @@ test("hidden map positions vary by listing without retaining precision within th
   assert.deepEqual(point, publicPropertyDto({ ...property, latitude: 41.379, longitude: 2.162 }).approximateLocation);
   assert.notDeepEqual(point, publicPropertyDto({ ...property, uuid: "b" }).approximateLocation);
   assert.equal(publicPropertyDto({ ...property, latitude: null }).approximateLocation, undefined);
+});
+
+test("public property lists keep card and recommendation fields without private or detail-only data", () => {
+  const listing = {
+    uuid: "listing", address: "Private street 1", neighborhood: "Centre", hideAddress: true,
+    description: "Full description", latitude: 41.39, longitude: 2.16, reference: "Internal",
+    price: 200_000, features: ["Elevator"],
+  };
+  const dto = publicPropertyListDto(listing);
+  assert.equal(dto.address, "Centre");
+  assert.equal(dto.price, listing.price);
+  assert.deepEqual(dto.features, listing.features);
+  for (const key of ["description", "latitude", "longitude", "reference"]) {
+    assert.equal(Object.hasOwn(dto, key), false);
+  }
+  assert.equal(publicPropertyListDto({ ...listing, hideAddress: false }).address, listing.address);
 });

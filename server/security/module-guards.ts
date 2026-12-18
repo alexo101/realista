@@ -303,7 +303,7 @@ export function installModuleGuards(app: Express): void {
             if (target) {
               const role = await inquiryRole(Number(target[1]));
               if (!role) return deny();
-              if (target[2].toLowerCase() === "messages" && req.body?.senderType !== role) return deny();
+              if (target[2].toLowerCase() === "messages" && method === "POST" && req.body?.senderType !== role) return deny();
               if (target[2].toLowerCase() === "read" && req.body?.readerType !== role) return deny();
             }
             if (rest.toLowerCase() === "pinned" || target?.[2].toLowerCase() === "pin" || target?.[2].toLowerCase() === "pin-status") {
