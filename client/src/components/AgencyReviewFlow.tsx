@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -147,7 +148,7 @@ export function AgencyReviewFlow({ agencyId, agencyName, isOpen, onClose }: Agen
 
   const submitReviewMutation = useMutation({
     mutationFn: async (reviewData: any) => {
-      const response = await fetch(`/api/agencies/${agencyId}/reviews`, {
+      const response = await sessionFetch(`/api/agencies/${agencyId}/reviews`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

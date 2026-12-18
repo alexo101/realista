@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect } from "react";
 import { apiRequest } from "@/lib/queryClient";
 
 interface User {
+  city?: string | null;
   id: number;
   email: string;
   name: string | null;

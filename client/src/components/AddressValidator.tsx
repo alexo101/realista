@@ -1,10 +1,11 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { MapPin, Check, AlertCircle, Loader2 } from "lucide-react";
-import { loadGoogleMaps } from "@/utils/googleMaps";
+import { fetchBrowserMapsKey, loadGoogleMaps } from "@/utils/googleMaps";
 import { useLanguage } from "@/contexts/language-context";
 
 interface AddressValidatorProps {
@@ -52,6 +53,12 @@ export function AddressValidator({
   const [validatedAddress, setValidatedAddress] = useState(initialFormattedAddress);
   const [latitude, setLatitude] = useState<number | null>(initialLatitude);
   const [longitude, setLongitude] = useState<number | null>(initialLongitude);
+  const { data: browserMapsKey } = useQuery({
+    queryKey: ["/api/maps-config", "browser-key"],
+    queryFn: fetchBrowserMapsKey,
+    enabled: isValidated && latitude !== null && longitude !== null,
+    retry: false,
+  });
   
   const [error, setError] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<GeocodeCandidate[]>([]);
@@ -273,16 +280,16 @@ export function AddressValidator({
           </div>
 
           {/* Embedded Map */}
-          <div className="rounded-md overflow-hidden border border-green-300">
+          {browserMapsKey && <div className="rounded-md overflow-hidden border border-green-300">
             <iframe
               width="100%"
               height="200"
               style={{ border: 0 }}
               loading="lazy"
-              src={`https://www.google.com/maps/embed/v1/place?key=${import.meta.env.VITE_GOOGLE_MAPS_API_KEY}&q=${latitude},${longitude}&zoom=16`}
+              src={`https://www.google.com/maps/embed/v1/place?key=${encodeURIComponent(browserMapsKey)}&q=${latitude},${longitude}&zoom=16`}
               data-testid="map-validated-address"
             />
-          </div>
+          </div>}
 
           {/* Re-localize Button */}
           <Button

@@ -73,25 +73,16 @@ export default function ClientRegisterPage() {
         notes: "Cliente registrado desde la web", // Nota para identificar el origen
       };
 
-      const response = await apiRequest("POST", "/api/clients/register", clientData);
+      const userData = await apiRequest("POST", "/api/clients/register", clientData);
+      if (userData.csrfToken) localStorage.setItem("csrfToken", userData.csrfToken);
+      toast({
+        title: t("auth.register.successTitle"),
+        description: t("auth.register.successDescription"),
+        duration: 5000,
+      });
 
-      if (response.ok) {
-        toast({
-          title: t("auth.register.successTitle"),
-          description: t("auth.register.successDescription"),
-          duration: 5000,
-        });
-
-        // Redirigir a la página de login después del registro exitoso (Spanish route)
-        navigate("/iniciar-sesion");
-      } else {
-        const error = await response.json();
-        toast({
-          title: t("auth.register.errorTitle"),
-          description: t("auth.register.errorDescription"),
-          variant: "destructive",
-        });
-      }
+      // Redirigir a la página de login después del registro exitoso (Spanish route)
+      navigate("/iniciar-sesion");
     } catch {
       toast({
         title: t("auth.login.errorTitle"),

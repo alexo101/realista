@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { geocodeAddresses, GeocodingResult, getFallbackCoordinates } from '../utils/geocoding';
 import { loadGoogleMaps } from '../utils/googleMaps';
@@ -19,6 +20,8 @@ interface Property {
   uuid: string;
   title: string | null;
   address: string;
+  hideAddress?: boolean;
+  approximateLocation?: { lat: number; lng: number };
   neighborhood: string;
   price: number;
   operationType: string;
@@ -95,7 +98,7 @@ export default function GoogleMapsNeighborhoodMap({
     }
 
     try {
-      const response = await fetch(`/api/clients/favorites/properties/${propertyUuid}`, {
+      const response = await sessionFetch(`/api/clients/favorites/properties/${propertyUuid}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -220,7 +223,7 @@ export default function GoogleMapsNeighborhoodMap({
     const geocodeProperties = async () => {
       setIsLoading(true);
       
-      const addressesToGeocode = properties.map(property => ({
+      const addressesToGeocode = properties.filter(property => !property.hideAddress).map(property => ({
         address: property.address,
         neighborhood: property.neighborhood,
         id: property.uuid
@@ -244,15 +247,19 @@ export default function GoogleMapsNeighborhoodMap({
   const positionsByUuid = useMemo(() => {
     const map = new Map<string, { lat: number; lng: number }>();
     properties.forEach((property) => {
+      if (property.hideAddress && property.approximateLocation) {
+        map.set(property.uuid, property.approximateLocation);
+        return;
+      }
       const geocoded = geocodedCoords.get(property.uuid);
-      if (geocoded) {
+      if (geocoded && !property.hideAddress) {
         map.set(property.uuid, { lat: geocoded.lat, lng: geocoded.lng });
         return;
       }
       const fallback = getFallbackCoordinates(property.neighborhood);
-      const seed = parseInt(property.uuid.replace(/\D/g, '').slice(-5)) || 0;
-      const offsetLat = ((seed * 7) % 100 - 50) * 0.003;
-      const offsetLng = ((seed * 13) % 100 - 50) * 0.003;
+      const seed = property.uuid.split("").reduce((hash, char) => Math.imul(hash ^ char.charCodeAt(0), 16777619), 2166136261) >>> 0;
+      const offsetLat = ((seed & 0xffff) / 0xffff - 0.5) * 0.003;
+      const offsetLng = ((seed >>> 16) / 0xffff - 0.5) * 0.003;
       map.set(property.uuid, { lat: fallback[0] + offsetLat, lng: fallback[1] + offsetLng });
     });
     return map;

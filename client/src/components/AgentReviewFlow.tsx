@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { useState } from "react";
 import { useParams, useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -171,7 +172,7 @@ export function AgentReviewFlow({ agentId, isOpen, onClose }: AgentReviewFlowPro
   // Mutación para enviar la reseña
   const submitReviewMutation = useMutation({
     mutationFn: async (reviewData: any) => {
-      const response = await fetch(`/api/agents/${agentId}/reviews`, {
+      const response = await sessionFetch(`/api/agents/${agentId}/reviews`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

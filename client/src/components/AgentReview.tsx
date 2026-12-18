@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Star } from "lucide-react";
@@ -83,7 +84,7 @@ export function AgentReview({ onClose }: AgentReviewProps) {
     if (!selectedAgent) return;
 
     try {
-      const response = await fetch('/api/agent-reviews', {
+      const response = await sessionFetch('/api/agent-reviews', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -81,13 +81,13 @@ const appointmentSchema = z.object({
   time: z.string({
     required_error: "La hora es obligatoria",
   }),
-  propertyId: z.number().optional(),
+  propertyUuid: z.string().uuid().optional(),
   comments: z.string().optional(),
 });
 
 // Tipo para las propiedades
 interface Property {
-  id: number;
+  uuid: string;
   title?: string;
   address: string;
   reference?: string | null;
@@ -101,7 +101,7 @@ export interface Appointment {
   type: string;
   date: Date;
   time: string;
-  propertyId?: number | null;
+  propertyUuid?: string | null;
   comments: string;
   createdAt?: Date;
   property?: Property;
@@ -140,14 +140,14 @@ export function AppointmentForm({ clientId, appointment, onSave, onCancel }: App
           type: appointment.type,
           date: new Date(appointment.date),
           time: appointment.time,
-          propertyId: appointment.propertyId || undefined,
+          propertyUuid: appointment.propertyUuid ?? undefined,
           comments: appointment.comments,
         }
       : {
           type: "",
           date: new Date(),
           time: "",
-          propertyId: undefined,
+          propertyUuid: undefined,
           comments: "",
         },
   });
@@ -165,7 +165,7 @@ export function AppointmentForm({ clientId, appointment, onSave, onCancel }: App
         type: data.type,
         date: data.date,
         time: data.time,
-        propertyId: data.type === "visita" ? data.propertyId : null,
+        propertyUuid: data.type === "visita" ? data.propertyUuid : null,
         comments: data.comments || "",
       };
       
@@ -298,7 +298,7 @@ export function AppointmentForm({ clientId, appointment, onSave, onCancel }: App
             {appointmentType === "visita" && (
               <FormField
                 control={form.control}
-                name="propertyId"
+                name="propertyUuid"
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Propiedad a visitar</FormLabel>
@@ -419,7 +419,7 @@ export function AppointmentList({ clientId, onEdit, onDelete }: AppointmentListP
             >
               <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
                 {appointment.type === "visita" ? "Visita" : "Llamada"}
-                {appointment.type === "visita" && appointment.propertyId && (
+                {appointment.type === "visita" && appointment.propertyUuid && (
                   <div className="text-xs mt-1 text-gray-500">
                     {appointment.property?.title || appointment.property?.address || "N/A"}
                   </div>

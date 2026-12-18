@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { useParams, useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useEffect } from "react";
@@ -113,8 +114,8 @@ export default function PropertyPage() {
 
   // Check if property is favorited
   const { data: favoriteStatus } = useQuery<{ isFavorite: boolean }>({
-    queryKey: [`/api/clients/${user?.id}/favorites/properties/${identifier}/status`],
-    enabled: !!user?.isClient && !!identifier,
+    queryKey: [`/api/clients/${user?.id}/favorites/properties/${property?.uuid}/status`],
+    enabled: !!user?.isClient && !!property?.uuid,
   });
 
   // Get fraud count for property
@@ -164,12 +165,12 @@ export default function PropertyPage() {
         throw new Error("Debes ser un cliente para agregar favoritos");
       }
 
-      const response = await fetch(`/api/clients/favorites/properties/${propertyId}`, {
+      const response = await sessionFetch(`/api/clients/favorites/properties/${propertyId}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ clientId: user.id }),
+        body: JSON.stringify({ clientId: user.id, favorite: !isFavorite }),
       });
 
       if (!response.ok) {
@@ -189,7 +190,7 @@ export default function PropertyPage() {
 
       // Also invalidate the status query for this specific property
       queryClient.invalidateQueries({ 
-        queryKey: [`/api/clients/${user?.id}/favorites/properties/${identifier}/status`] 
+        queryKey: [`/api/clients/${user?.id}/favorites/properties/${property?.uuid}/status`]
       });
 
       toast({
@@ -229,14 +230,14 @@ export default function PropertyPage() {
       return;
     }
 
-    if (!identifier) return;
-    toggleFavoriteMutation.mutate(identifier);
+    if (!property?.uuid) return;
+    toggleFavoriteMutation.mutate(property.uuid);
   };
 
   // Fraud reporting mutation
   const reportFraudMutation = useMutation({
     mutationFn: async () => {
-      const response = await fetch(`/api/properties/${identifier}/report-fraud`, {
+      const response = await sessionFetch(`/api/properties/${identifier}/report-fraud`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

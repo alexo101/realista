@@ -23,7 +23,7 @@ import { useUser } from "@/contexts/user-context";
 import { useToast } from "@/hooks/use-toast";
 import { useLocation } from "wouter";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { sessionFetch, apiRequest } from "@/lib/queryClient";
 import { AgentCalendar } from "@/pages/agent-calendar";
 
 // Interfaz para las reseñas
@@ -53,6 +53,7 @@ interface Review {
 
 interface Agent {
   id: number;
+  uuid: string;
   email: string;
   name: string | null;
   surname: string | null;
@@ -80,18 +81,7 @@ interface Agent {
   networkLogo?: string | null;
 }
 
-interface Property {
-  id: number;
-  title: string;
-  address: string;
-  price: number;
-  bedrooms: number;
-  bathrooms: number;
-  size: number;
-  images: string[];
-  type: string;
-  operationType: string;
-}
+type Property = React.ComponentProps<typeof PropertyCard>["property"];
 
 // Componente de calificación con estrellas
 const StarRating = ({ rating }: { rating: number }) => {
@@ -142,12 +132,12 @@ export default function AgentProfile() {
         throw new Error("Debes ser un cliente para agregar favoritos");
       }
       
-      const response = await fetch(`/api/clients/favorites/agents/${agentId}`, {
+      const response = await sessionFetch(`/api/clients/favorites/agents/${agentId}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ clientId: user.id }),
+        body: JSON.stringify({ clientId: user.id, favorite: !isFavorite }),
       });
 
       if (!response.ok) {

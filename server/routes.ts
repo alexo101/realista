@@ -17,6 +17,11 @@ import {
   resolveCreationContext,
 } from "./security/property-inventory";
 import { installModuleGuards } from "./security/module-guards";
+import { ensureCsrfToken, protectSessionWrites, regenerateLoginSession, requireCsrfForStateChange, sessionCookieName, sessionCookieOptions } from "./security/session-security";
+import { isPublicProperty, publicPropertyDto } from "./security/property-publication";
+import { documentTypeFor, maxDocumentBytes, maxPendingDocuments } from "./security/property-documents";
+import { createDescriptionLimiter, descriptionInput } from "./security/description-generation";
+import { agencyLinkFields, httpUrl } from "@shared/http-url";
 import { hasUnapprovedAgencyClaim, hiddenProfileIds, isProfilePublic } from "./services/profileClaimApproval";
 import { 
   insertPropertySchema,
@@ -172,7 +177,7 @@ const updateAgencyProfileSchema = insertAgencySchema.pick({
   agencySupportedLanguages: true,
   agencyInfluenceNeighborhoods: true,
   agencyActiveSince: true,
-}).partial();
+}).partial().extend(agencyLinkFields);
 import { sendWelcomeEmail, sendReviewRequest, sendAgentInvitation, sendAgentContactEmail, sendAgencyContactEmail, sendReviewConfirmationEmail, sendPasswordResetEmail, sendProvisionWelcomeEmail } from "./emailService";
 import { randomUUID } from 'crypto';
 import { comparePassword, hashPassword, isPasswordHashed } from "./security/password";
@@ -249,9 +254,11 @@ const upload = multer({
 const documentUpload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 20 * 1024 * 1024, // 20MB for documents
+    fileSize: maxDocumentBytes,
+    files: 1,
+    fields: 0,
   },
-});
+}).single("document");
 
 type LoginAttemptState = {
   attempts: number;
@@ -398,34 +405,23 @@ setInterval(() => {
   evictExpiredForgotPasswordAttempts();
 }, 5 * 60 * 1000).unref?.();
 
-function ensureCsrfToken(req: Request): string {
-  const session = (req as any).session;
-  if (!session.csrfToken) {
-    session.csrfToken = randomUUID();
-  }
-  return session.csrfToken;
-}
-
-function requireCsrfForStateChange(req: Request, res: Response, next: NextFunction): void {
-  if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
-    next();
-    return;
-  }
-
-  const expected = (req as any).session?.csrfToken;
-  const provided = req.header("x-csrf-token");
-  if (!expected || !provided || expected !== provided) {
-    res.status(403).json({ message: "CSRF token inválido" });
-    return;
-  }
-  next();
-}
-
 function requireAgentUser(req: Request, res: Response, next: NextFunction): void {
   if (!req.user || req.user.isClient) {
     res.status(403).json({ message: "Acceso restringido a agentes" });
     return;
   }
+  next();
+}
+
+function requireFavoriteOwner(req: Request, res: Response, next: NextFunction) {
+  if (!req.user?.isClient || !/^\d+$/.test(req.params.clientId) || Number(req.params.clientId) !== req.user.id) {
+    return res.status(403).json({ message: "No tienes permisos para consultar estos favoritos" });
+  }
+  next();
+}
+
+function optionalPropertyAuth(req: Request, res: Response, next: NextFunction) {
+  if ((req as any).session?.user) return requireAuth(req, res, next);
   next();
 }
 
@@ -442,17 +438,12 @@ async function userCanManageProperty(
     return { allowed: false };
   }
 
-  if (user.agentType === "super_admin") {
-    return { allowed: true, property };
-  }
-  if (property.agentId === user.id) {
-    return { allowed: true, property };
-  }
-  if (user.agencyId && property.agencyId === user.agencyId) {
-    return { allowed: true, property };
-  }
+  return { allowed: canManageLoadedProperty(user, property), property };
+}
 
-  return { allowed: false, property };
+function canManageLoadedProperty(user: Express.Request["user"], property: { agentId: number | null; agencyId: number | null }) {
+  return !!user && !user.isClient && (user.agentType === "super_admin" || property.agentId === user.id ||
+    (!!user.agencyId && property.agencyId === user.agencyId));
 }
 
 const protectedPropertyFields = [
@@ -788,6 +779,7 @@ export async function registerRoutes(app: Express, options?: {
   sendClaimDecisionEmail?: typeof import("./emailService").sendProfileClaimDecision;
   sendProvisionWelcomeEmail?: typeof sendProvisionWelcomeEmail;
 }): Promise<Server> {
+  app.use("/api", protectSessionWrites);
   registerClaimRoutes(app, { ensureCsrfToken, requireCsrfForStateChange, sendDecisionEmail: options?.sendClaimDecisionEmail });
 
   // Archived agencies and their listings remain in the database but are not
@@ -952,6 +944,7 @@ export async function registerRoutes(app: Express, options?: {
           agencyName: null,
           clientUuid: claimedClient.uuid
         };
+        const csrfToken = ensureCsrfToken(req);
 
         await new Promise((resolve, reject) => {
           (req as any).session.save((err: any) => {
@@ -967,6 +960,7 @@ export async function registerRoutes(app: Express, options?: {
         const { password: _claimedPassword, ...claimedResponse } = claimedClient;
         return res.status(201).json({
           ...claimedResponse,
+          csrfToken,
           isClient: true,
           isAdmin: false,
           clientUuid: claimedClient.uuid,
@@ -992,6 +986,7 @@ export async function registerRoutes(app: Express, options?: {
         agencyName: null,
         clientUuid: newClient.uuid
       };
+      const csrfToken = ensureCsrfToken(req);
 
       // Save session to database
       await new Promise((resolve, reject) => {
@@ -1010,6 +1005,7 @@ export async function registerRoutes(app: Express, options?: {
       const { password: _, ...clientResponse } = newClient;
       res.status(201).json({
         ...clientResponse,
+        csrfToken,
         isClient: true,
         isAdmin: false,
         clientUuid: newClient.uuid,
@@ -1089,6 +1085,7 @@ export async function registerRoutes(app: Express, options?: {
         ...((!isClient && user.uuid) ? { agentUuid: user.uuid } : {}),
         ...((isClient && user.uuid) ? { clientUuid: user.uuid } : {})
       };
+      const csrfToken = ensureCsrfToken(req);
 
       await new Promise((resolve, reject) => {
         (req as any).session.save((err: any) => {
@@ -1113,6 +1110,7 @@ export async function registerRoutes(app: Express, options?: {
       const { password: _, ...userResponse } = user;
       res.status(201).json({
         ...userResponse,
+        csrfToken,
         isAdmin: isAdmin,
         isClient: isClient,
         ...((!isClient && user.uuid) ? { agentUuid: user.uuid } : {}),
@@ -1213,6 +1211,7 @@ export async function registerRoutes(app: Express, options?: {
           agencyName: agency?.agencyName || null,
           agentUuid: activatedAgent.uuid
         };
+        const csrfToken = ensureCsrfToken(req);
         
         await new Promise((resolve, reject) => {
           (req as any).session.save((err: any) => {
@@ -1233,6 +1232,7 @@ export async function registerRoutes(app: Express, options?: {
         const { password: _, ...agentResponse } = activatedAgent;
         return res.status(201).json({
           ...agentResponse,
+          csrfToken,
           isAdmin: false,
           isClient: false,
           agencyId: agentRole.agencyId,
@@ -1309,6 +1309,7 @@ export async function registerRoutes(app: Express, options?: {
         agencyName: agency.agencyName,
         agentUuid: agent.uuid
       };
+      const csrfToken = ensureCsrfToken(req);
       
       await new Promise((resolve, reject) => {
         (req as any).session.save((err: any) => {
@@ -1329,6 +1330,7 @@ export async function registerRoutes(app: Express, options?: {
       const { password: _, ...agentResponse } = agent;
       res.status(201).json({
         ...agentResponse,
+        csrfToken,
         isAdmin: false,
         isClient: false,
         agencyId: invitation.agencyId,
@@ -1662,6 +1664,7 @@ export async function registerRoutes(app: Express, options?: {
       clearLoginFailures(loginKey);
 
       // Store user data in session
+      await regenerateLoginSession(req);
       (req as any).session.user = {
         id: authenticatedUser.id,
         email: authenticatedUser.email,
@@ -1715,12 +1718,13 @@ export async function registerRoutes(app: Express, options?: {
   // Session management endpoints
   app.post("/api/auth/logout", async (req, res) => {
     try {
+      const cookieOptions = sessionCookieOptions(Boolean((req as any).session.cookie.secure));
       (req as any).session.destroy((err: any) => {
         if (err) {
           console.error('Error destroying session:', err);
           return res.status(500).json({ message: "Error al cerrar sesión" });
         }
-        res.json({ message: "Sesión cerrada exitosamente" });
+        res.clearCookie(sessionCookieName, cookieOptions).json({ message: "Sesión cerrada exitosamente" });
       });
     } catch (error) {
       console.error('Error during logout:', error);
@@ -1765,17 +1769,11 @@ export async function registerRoutes(app: Express, options?: {
 
   // Google Maps configuration endpoint
   app.get("/api/maps-config", async (req, res) => {
-    try {
-      const apiKey = process.env.GOOGLE_MAPS_API_KEY;
-      if (!apiKey) {
-        return res.status(500).json({ message: "Google Maps API key not configured" });
-      }
-      
-      res.json({ apiKey });
-    } catch (error) {
-      console.error('Error getting maps config:', error);
-      res.status(500).json({ message: "Maps configuration error" });
+    const apiKey = process.env.GOOGLE_MAPS_BROWSER_KEY?.trim();
+    if (!apiKey || apiKey === process.env.GOOGLE_MAPS_API_KEY?.trim()) {
+      return res.status(503).json({ message: "Google Maps browser key not configured" });
     }
+    res.json({ apiKey });
   });
 
   // Google Maps Geocoding API endpoint
@@ -2141,7 +2139,10 @@ export async function registerRoutes(app: Express, options?: {
     },
   );
 
-  app.get("/api/properties", async (req, res) => {
+  app.get("/api/properties", (req, res, next) => {
+    if (req.query.includeInactive === "true" || req.query.forLinking === "true") return requireAuth(req, res, next);
+    next();
+  }, async (req, res) => {
     try {
       // Validate exclusion filters explicitly. Other params are validated
       // implicitly by the storage layer's parsers (parseInt etc.).
@@ -2177,7 +2178,7 @@ export async function registerRoutes(app: Express, options?: {
       const includeInactive = req.query.includeInactive === 'true';
       const operationType = req.query.operationType as string | undefined;
 
-      const sessionUser = (req as any).session?.user as Express.Request["user"];
+      const sessionUser = req.user;
       if (includeInactive && (!sessionUser || sessionUser.isClient || !agentId ||
         (sessionUser.id !== agentId && sessionUser.agentType !== "super_admin" &&
          !(sessionUser.agencyId && (await storage.getAgentRole(agentId))?.agencyId === sessionUser.agencyId)))) {
@@ -2187,7 +2188,13 @@ export async function registerRoutes(app: Express, options?: {
       debugLog(`GET /api/properties - Params: mostViewed=${mostViewed}, operationType=${operationType}, agentId=${agentId}, agencyId=${agencyId}, includeInactive=${includeInactive}`);
 
       let properties;
-      if (mostViewed) {
+      if (includeInactive) {
+        res.set("Cache-Control", "private, no-store");
+        const limit = req.query.limit ? parseInt(req.query.limit as string) : 20;
+        const offset = req.query.offset ? parseInt(req.query.offset as string) : 0;
+        const inventory = await storage.getAllPropertiesByAgent(agentId!, limit, offset);
+        return res.json(inventory.filter(property => canManageLoadedProperty(sessionUser, property)));
+      } else if (mostViewed) {
         // Add aggressive caching for most viewed properties to improve loading performance
         const cacheKey = `most-viewed-${operationType || 'all'}`;
         const etag = `"${cacheKey}-${Math.floor(Date.now() / 300000)}"`;
@@ -2198,14 +2205,7 @@ export async function registerRoutes(app: Express, options?: {
         properties = await storage.getMostViewedProperties(limit, operationType);
         debugLog(`Returning ${properties.length} most viewed properties with operationType=${operationType}`);
       } else if (agentId) {
-        // Add pagination support for better performance
-        const limit = req.query.limit ? parseInt(req.query.limit as string) : 20;
-        const offset = req.query.offset ? parseInt(req.query.offset as string) : 0;
-        
-        // Use getAllPropertiesByAgent for management purposes when includeInactive is true
-        properties = includeInactive 
-          ? await storage.getAllPropertiesByAgent(agentId, limit, offset)
-          : await storage.getPropertiesByAgent(agentId);
+        properties = await storage.getPropertiesByAgent(agentId);
       } else if (agencyId) {
         properties = await storage.getPropertiesByAgency(agencyId);
       } else {
@@ -2241,14 +2241,22 @@ export async function registerRoutes(app: Express, options?: {
         const sanitizedQuery = { ...updatedQuery, ...exclusionFilters };
         properties = await storage.searchProperties(sanitizedQuery);
       }
-      res.json(properties);
+      if (req.query.forLinking === "true" && (agentId || agencyId) && !mostViewed) {
+        if (req.user!.isClient) return res.sendStatus(403);
+        res.set("Cache-Control", "private, no-store");
+        return res.json(properties.map(property => ({
+          ...publicPropertyDto(property),
+          ...(canManageLoadedProperty(req.user, property) ? { reference: property.reference } : {}),
+        })));
+      }
+      res.json(properties.map(publicPropertyDto));
     } catch (error) {
       console.error('Error fetching properties:', error);
       res.status(500).json({ message: "Failed to fetch properties" });
     }
   });
 
-  app.get("/api/properties/:identifier", async (req, res) => {
+  app.get("/api/properties/:identifier", optionalPropertyAuth, async (req, res) => {
     try {
       const identifier = req.params.identifier;
       
@@ -2265,20 +2273,20 @@ export async function registerRoutes(app: Express, options?: {
         return res.status(404).json({ message: "Property not found" });
       }
 
-      const sessionUser = (req as any).session?.user as Express.Request["user"];
-      const agentAccess = Boolean(sessionUser && !sessionUser.isClient && (await userCanManageProperty(sessionUser, property.uuid)).allowed);
-      const managerExtras = agentAccess ? await managerPropertyExtras(property) : {};
-      if (property.moderationRevision && (property.moderationStatus !== "approved" || !property.isActive)) {
-        const clientOwner = sessionUser?.isClient && property.clientId === sessionUser.id;
-        if (!clientOwner && !agentAccess) return res.status(404).json({ message: "Property not found" });
+      const user = req.user;
+      const agentAccess = canManageLoadedProperty(user, property);
+      const clientOwner = user?.isClient && property.clientId === user.id;
+      if (agentAccess || clientOwner) {
         res.set("Cache-Control", "private, no-store");
+        const managerExtras = agentAccess ? await managerPropertyExtras(property) : {};
         return res.json({ ...property, ...managerExtras });
       }
+      if (!isPublicProperty(property)) return res.status(404).json({ message: "Property not found" });
 
       // Increment view count and return the already-loaded property with the new count
       // (avoids a second full-row SELECT on this hot path)
       const viewCount = await storage.incrementPropertyViewCount(property.uuid);
-      res.json({ ...property, viewCount, ...managerExtras });
+      res.json(publicPropertyDto({ ...property, viewCount }));
     } catch (error) {
       console.error('Error fetching property:', error);
       res.status(500).json({ message: "Failed to fetch property" });
@@ -2417,7 +2425,7 @@ export async function registerRoutes(app: Express, options?: {
       const propertiesPromises = propertyUuids.map(uuid => storage.getPropertyByUuid(uuid));
       const propertiesResults = await Promise.all(propertiesPromises);
       const validProperties = propertiesResults.filter((p): p is NonNullable<typeof p> =>
-        p !== null && p !== undefined && (!p.moderationRevision || (p.isActive && p.moderationStatus === "approved")));
+        p != null && isPublicProperty(p));
       
       if (validProperties.length === 0) {
         return res.status(400).json({ message: "No se encontraron propiedades válidas" });
@@ -2435,7 +2443,7 @@ export async function registerRoutes(app: Express, options?: {
         validProperties.map(p => ({
           uuid: p.uuid,
           title: p.title,
-          address: p.address,
+          address: publicPropertyDto(p).address ?? p.neighborhood,
           price: p.price,
           type: p.type,
           slug: p.slug,
@@ -2547,9 +2555,11 @@ export async function registerRoutes(app: Express, options?: {
       }
 
       const linkedProperties = await storage.getLinkedPropertiesForClient(clientId);
-      res.json(req.user!.isClient
-        ? linkedProperties.filter(p => !p.moderationRevision || (p.isActive && p.moderationStatus === "approved"))
-        : linkedProperties);
+      res.set("Cache-Control", "private, no-store");
+      res.json(linkedProperties.flatMap<typeof linkedProperties[number] | ReturnType<typeof publicPropertyDto>>(property => {
+        if (canManageLoadedProperty(req.user, property)) return [property];
+        return isPublicProperty(property) ? [publicPropertyDto(property)] : [];
+      }));
     } catch (error) {
       console.error("Error getting linked properties:", error);
       res.status(500).json({ message: "No se pudieron cargar las propiedades vinculadas" });
@@ -2565,12 +2575,13 @@ export async function registerRoutes(app: Express, options?: {
       }
 
       const property = await storage.getPropertyByUuid(req.params.propertyUuid);
-      if (!property) {
+      const canManage = property && canManageLoadedProperty(req.user, property);
+      if (!property || (!canManage && !isPublicProperty(property))) {
         return res.status(404).json({ message: "Propiedad no encontrada" });
       }
 
       await storage.setClientPropertyLinkedForTransaction(clientId, req.params.propertyUuid, true);
-      res.json(property);
+      res.json(canManage ? property : publicPropertyDto(property));
     } catch (error) {
       console.error("Error linking property to client:", error);
       res.status(400).json({ message: "No se pudo vincular la propiedad" });
@@ -2726,14 +2737,12 @@ export async function registerRoutes(app: Express, options?: {
   });
 
   // Client favorite agents endpoints
-  app.post("/api/clients/favorites/agents/:agentUuid", async (req, res) => {
+  app.post("/api/clients/favorites/agents/:agentUuid", requireAuth, requireRole("client"), async (req, res) => {
     try {
       const agentUuid = req.params.agentUuid;
-      const { clientId } = req.body;
-
-      if (!clientId) {
-        return res.status(401).json({ message: "Client ID is required" });
-      }
+      const { favorite, clientId } = req.body ?? {};
+      if (clientId !== undefined && clientId !== req.user!.id) return res.sendStatus(403);
+      if (favorite !== undefined && typeof favorite !== "boolean") return res.sendStatus(400);
 
       // Look up agent by UUID to get numeric ID
       const agent = await storage.getAgentByUuid(agentUuid);
@@ -2741,7 +2750,7 @@ export async function registerRoutes(app: Express, options?: {
         return res.status(404).json({ message: "Agent not found" });
       }
 
-      const isFavorite = await storage.toggleFavoriteAgent(clientId, agent.id);
+      const isFavorite = await storage.toggleFavoriteAgent(req.user!.id, agent.id, favorite);
 
       res.status(200).json({ 
         message: isFavorite ? "Agente agregado a favoritos" : "Agente eliminado de favoritos",
@@ -2768,7 +2777,7 @@ export async function registerRoutes(app: Express, options?: {
     }
   });
 
-  app.get("/api/clients/:clientId/favorites/agents/:agentUuid/status", async (req, res) => {
+  app.get("/api/clients/:clientId/favorites/agents/:agentUuid/status", requireAuth, requireFavoriteOwner, async (req, res) => {
     try {
       const clientId = parseInt(req.params.clientId);
       const agentUuid = req.params.agentUuid;
@@ -2788,7 +2797,7 @@ export async function registerRoutes(app: Express, options?: {
   });
 
   // Batch agent favorites status endpoint for performance optimization
-  app.get("/api/clients/:clientId/favorites/agents/status", async (req, res) => {
+  app.get("/api/clients/:clientId/favorites/agents/status", requireAuth, requireFavoriteOwner, async (req, res) => {
     try {
       const clientId = parseInt(req.params.clientId);
       const agentIdsParam = req.query.agentIds as string;
@@ -2807,14 +2816,12 @@ export async function registerRoutes(app: Express, options?: {
   });
 
   // Client favorite agencies endpoints
-  app.post("/api/clients/favorites/agencies/:agencyUuid", async (req, res) => {
+  app.post("/api/clients/favorites/agencies/:agencyUuid", requireAuth, requireRole("client"), async (req, res) => {
     try {
       const agencyUuid = req.params.agencyUuid;
-      const { clientId } = req.body;
-
-      if (!clientId) {
-        return res.status(400).json({ message: "Client ID is required" });
-      }
+      const { favorite, clientId } = req.body ?? {};
+      if (clientId !== undefined && clientId !== req.user!.id) return res.sendStatus(403);
+      if (favorite !== undefined && typeof favorite !== "boolean") return res.sendStatus(400);
 
       // Look up agency by UUID to get numeric ID
       const agency = await storage.getAgencyByUuid(agencyUuid);
@@ -2822,7 +2829,7 @@ export async function registerRoutes(app: Express, options?: {
         return res.status(404).json({ message: "Agency not found" });
       }
 
-      const isFavorite = await storage.toggleFavoriteAgency(clientId, agency.id);
+      const isFavorite = await storage.toggleFavoriteAgency(req.user!.id, agency.id, favorite);
       res.status(200).json({ 
         isFavorite, 
         message: isFavorite ? "Agency added to favorites" : "Agency removed from favorites" 
@@ -2833,7 +2840,7 @@ export async function registerRoutes(app: Express, options?: {
     }
   });
 
-  app.get("/api/clients/:clientId/favorites/agencies", async (req, res) => {
+  app.get("/api/clients/:clientId/favorites/agencies", requireAuth, requireFavoriteOwner, async (req, res) => {
     try {
       const clientId = parseInt(req.params.clientId);
       const favoriteAgencies = await storage.getFavoriteAgenciesByClient(clientId);
@@ -2844,7 +2851,7 @@ export async function registerRoutes(app: Express, options?: {
     }
   });
 
-  app.get("/api/clients/:clientId/favorites/agencies/:agencyUuid/status", async (req, res) => {
+  app.get("/api/clients/:clientId/favorites/agencies/:agencyUuid/status", requireAuth, requireFavoriteOwner, async (req, res) => {
     try {
       const clientId = parseInt(req.params.clientId);
       const agencyUuid = req.params.agencyUuid;
@@ -2864,7 +2871,7 @@ export async function registerRoutes(app: Express, options?: {
   });
 
   // Batch agency favorites status endpoint for performance optimization
-  app.get("/api/clients/:clientId/favorites/agencies/status", async (req, res) => {
+  app.get("/api/clients/:clientId/favorites/agencies/status", requireAuth, requireFavoriteOwner, async (req, res) => {
     try {
       const clientId = parseInt(req.params.clientId);
       const agencyIdsParam = req.query.agencyIds as string;
@@ -2883,19 +2890,14 @@ export async function registerRoutes(app: Express, options?: {
   });
 
   // Property favorites routes
-  app.post("/api/clients/favorites/properties/:propertyId", async (req, res) => {
+  app.post("/api/clients/favorites/properties/:propertyId", requireAuth, requireRole("client"), async (req, res) => {
     try {
       const propertyId = req.params.propertyId;
-      const { clientId } = req.body;
+      const { favorite, clientId } = req.body ?? {};
+      if (clientId !== undefined && clientId !== req.user!.id) return res.sendStatus(403);
+      if (favorite !== undefined && typeof favorite !== "boolean") return res.sendStatus(400);
 
-      console.log('Toggle property favorite request:', { propertyId, clientId, body: req.body });
-
-      if (!clientId) {
-        console.log('Missing clientId in request body');
-        return res.status(400).json({ message: "Client ID is required" });
-      }
-
-      const isFavorite = await storage.toggleFavoriteProperty(clientId, propertyId);
+      const isFavorite = await storage.toggleFavoriteProperty(req.user!.id, propertyId, favorite);
       res.status(200).json({ 
         isFavorite, 
         message: isFavorite ? "Property added to favorites" : "Property removed from favorites" 
@@ -2906,18 +2908,18 @@ export async function registerRoutes(app: Express, options?: {
     }
   });
 
-  app.get("/api/clients/:clientId/favorites/properties", async (req, res) => {
+  app.get("/api/clients/:clientId/favorites/properties", requireAuth, requireFavoriteOwner, async (req, res) => {
     try {
       const clientId = parseInt(req.params.clientId);
       const favoriteProperties = await storage.getFavoritePropertiesByClient(clientId);
-      res.status(200).json(favoriteProperties);
+      res.status(200).json(favoriteProperties.map(publicPropertyDto));
     } catch (error) {
       console.error('Error fetching favorite properties:', error);
       res.status(500).json({ message: "Failed to fetch favorite properties" });
     }
   });
 
-  app.get("/api/clients/:clientId/favorites/properties/:propertyId/status", async (req, res) => {
+  app.get("/api/clients/:clientId/favorites/properties/:propertyId/status", requireAuth, requireFavoriteOwner, async (req, res) => {
     try {
       const clientId = parseInt(req.params.clientId);
       const propertyId = req.params.propertyId;
@@ -2930,7 +2932,7 @@ export async function registerRoutes(app: Express, options?: {
   });
 
   // Batch favorites status endpoint for performance optimization
-  app.get("/api/clients/:clientId/favorites/properties/batch", async (req, res) => {
+  app.get("/api/clients/:clientId/favorites/properties/batch", requireAuth, requireFavoriteOwner, async (req, res) => {
     try {
       const clientId = parseInt(req.params.clientId);
       const propertyIdsParam = req.query.propertyIds as string;
@@ -3424,12 +3426,11 @@ export async function registerRoutes(app: Express, options?: {
         });
       }
       
-      const profileData = validationResult.data;
+      const { moveInDate, phone, ...fields } = validationResult.data;
       
       // Convert moveInDate string to Date if provided
-      if (profileData.moveInDate) {
-        profileData.moveInDate = new Date(profileData.moveInDate);
-      }
+      const profileData = { ...fields, phone: phone ?? undefined,
+        moveInDate: moveInDate ? new Date(moveInDate) : moveInDate === null ? null : undefined };
 
       // Update the client profile
       const updatedClient = await storage.updateClientProfile(clientId, profileData);
@@ -3974,7 +3975,7 @@ export async function registerRoutes(app: Express, options?: {
       }
 
       const properties = await storage.searchProperties(filters);
-      res.json(properties);
+      res.json(properties.map(publicPropertyDto));
     } catch (error) {
       console.error('Error searching properties for buying:', error);
       res.status(500).json({ message: "Failed to search properties" });
@@ -4032,7 +4033,7 @@ export async function registerRoutes(app: Express, options?: {
         }
 
         const properties = await storage.searchProperties(filters);
-        res.json(properties);
+        res.json(properties.map(publicPropertyDto));
       } 
       // Si no hay barrios seleccionados, devolver array vacío
       else {
@@ -4099,7 +4100,7 @@ export async function registerRoutes(app: Express, options?: {
       console.log(`Fetching properties for agent ID: ${agentId} from route handler`);
       const properties = await storage.getPropertiesByAgent(agentId);
       console.log(`Returning ${properties.length} properties for agent ID: ${agentId}`);
-      res.json(properties);
+      res.json(properties.map(publicPropertyDto));
     } catch (error) {
       console.error('Error getting agent properties:', error);
       res.status(500).json({ message: "Failed to get agent properties" });
@@ -4122,7 +4123,17 @@ export async function registerRoutes(app: Express, options?: {
         return res.status(404).json({ message: "Agency not found" });
       }
 
-      res.json(agency);
+      const social = agency.agencySocialMedia;
+      res.json({
+        ...agency,
+        agencyWebsite: httpUrl(agency.agencyWebsite) ?? null,
+        agencySocialMedia: social && typeof social === "object" && !Array.isArray(social)
+          ? Object.fromEntries(Object.entries(social).flatMap(([key, value]) => {
+            const url = httpUrl(value);
+            return url ? [[key, url]] : [];
+          }))
+          : null,
+      });
     } catch (error) {
       console.error('Error getting agency details:', error);
       res.status(500).json({ message: "Failed to get agency details" });
@@ -4148,7 +4159,7 @@ export async function registerRoutes(app: Express, options?: {
       }
 
       const properties = await storage.getPropertiesByAgency(agencyId);
-      res.json(properties);
+      res.json(properties.map(publicPropertyDto));
     } catch (error) {
       console.error('Error getting agency properties:', error);
       res.status(500).json({ message: "Failed to get agency properties" });
@@ -5073,13 +5084,19 @@ export async function registerRoutes(app: Express, options?: {
 
       // Obtener reseñas del agente
       const agentReviews = await storage.getAgentReviews(userId);
+      const callerHasPendingAgencyClaim = await hasUnapprovedAgencyClaim(req.user!.id);
 
       let agencyReviews: any[] = [];
       let managedAgencies: any[] = [];
 
       // Si el usuario es administrador, obtener también las reseñas de sus agencias
-      if (user.isAdmin) {
-        managedAgencies = await storage.getAgenciesByAdmin(userId);
+      if ((await storage.getAgentRole(userId)).role === "admin") {
+        const candidateAgencies = await storage.getAgenciesByAdmin(userId);
+        const approved = await Promise.all(candidateAgencies.map(async agency =>
+          !await hasUnapprovedAgencyClaim(userId, agency.id) &&
+          (req.user!.id === userId || !await hasUnapprovedAgencyClaim(req.user!.id, agency.id)),
+        ));
+        managedAgencies = candidateAgencies.filter((_, index) => approved[index]);
 
         // Para cada agencia, obtener sus reseñas
         const agencyReviewsPromises = managedAgencies.map(agency => 
@@ -5125,7 +5142,7 @@ export async function registerRoutes(app: Express, options?: {
         }
 
         return {
-          ...review,
+          ...(callerHasPendingAgencyClaim ? publicReview(review) : review),
           targetName,
           targetAvatar,
           propertyTitle,
@@ -5826,7 +5843,7 @@ export async function registerRoutes(app: Express, options?: {
       res.json(pinnedConversation);
     } catch (error) {
       console.error("Error pinning conversation:", error);
-      if (error.message === "Cannot pin more than 3 conversations") {
+      if (error instanceof Error && error.message === "Cannot pin more than 3 conversations") {
         res.status(400).json({ error: "No puedes fijar más de 3 conversaciones" });
       } else {
         res.status(500).json({ error: "Error al fijar conversación" });
@@ -5887,7 +5904,14 @@ export async function registerRoutes(app: Express, options?: {
   });
 
   // AI Description Generation
-  app.post("/api/generate-description", async (req, res) => {
+  const takeDescriptionSlot = createDescriptionLimiter();
+  app.post("/api/generate-description", requireAuth, requireCsrfForStateChange, async (req, res) => {
+    const parsed = descriptionInput.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Datos de propiedad inválidos" });
+    const retryAfter = takeDescriptionSlot(req.user!.isClient ? -req.user!.id : req.user!.id);
+    if (retryAfter) {
+      return res.set("Retry-After", String(retryAfter)).status(429).json({ error: "Demasiadas solicitudes" });
+    }
     try {
       if (!process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
         return res.status(500).json({ error: "OpenAI API key not configured" });
@@ -5896,7 +5920,9 @@ export async function registerRoutes(app: Express, options?: {
       const { OpenAI } = await import("openai");
       const openai = new OpenAI({ 
         apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL
+        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+        timeout: 15_000,
+        maxRetries: 0,
       });
 
       const {
@@ -5906,13 +5932,11 @@ export async function registerRoutes(app: Express, options?: {
         bedrooms,
         bathrooms,
         size,
-        price,
+        price = 0,
         features
-      } = req.body;
+      } = parsed.data;
 
       const prompt = `Escribe una descripción de máximo 400 caracteres para: ${propertyType} en ${operationType} en ${neighborhood}, ${bedrooms || 0} habitaciones, ${bathrooms || 0} baños, ${size || 0}m², ${price}€. Características: ${features && features.length > 0 ? features.join(', ') : 'ninguna'}. Usa español profesional y atractivo.`;
-
-      console.log("Generating description with prompt:", prompt);
 
       const response = await openai.chat.completions.create({
         model: "gpt-5.6-luna",
@@ -5928,8 +5952,6 @@ export async function registerRoutes(app: Express, options?: {
         ],
         max_tokens: 200,
       });
-
-      console.log("AI Response:", JSON.stringify(response, null, 2));
 
       let description = response.choices[0].message.content?.trim() || "";
 
@@ -5952,8 +5974,6 @@ export async function registerRoutes(app: Express, options?: {
         description = description.substring(0, 497) + "...";
       }
 
-      console.log("Final description:", description);
-
       res.json({ description });
     } catch (error) {
       console.error("Error generating description:", error);
@@ -5962,14 +5982,12 @@ export async function registerRoutes(app: Express, options?: {
   });
 
   // Fix geocoding for existing properties
-  app.post("/api/admin/fix-geocoding", async (req, res) => {
+  app.post("/api/admin/fix-geocoding", requireAuth, requireSuperAdmin, requireCsrfForStateChange, async (req, res) => {
+    const parsed = z.object({ dryRun: z.boolean().default(false) }).safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ message: "dryRun must be a boolean" });
     try {
-      console.log("Starting property geocoding fix...");
-      await fixPropertyGeocodingData();
-      res.json({ 
-        success: true, 
-        message: "Property geocoding fix completed successfully" 
-      });
+      const summary = await fixPropertyGeocodingData(parsed.data.dryRun);
+      res.json({ success: summary.failed === 0, ...summary });
     } catch (error) {
       console.error("Error fixing property geocoding:", error);
       res.status(500).json({ 
@@ -6140,7 +6158,7 @@ export async function registerRoutes(app: Express, options?: {
       if (!file) {
         return res.status(404).json({ error: "Document not found" });
       }
-      objectStorageService.downloadObject(file, res, 0);
+      await objectStorageService.downloadObject(file, res, 0, true);
     } catch (error) {
       console.error("Error serving property document:", error);
       return res.status(500).json({ error: "Internal server error" });
@@ -6153,7 +6171,19 @@ export async function registerRoutes(app: Express, options?: {
     requireAuth,
     requireAgentUser,
     requireCsrfForStateChange,
-    documentUpload.single('document'),
+    (req, res, next) => {
+      const pending = (req as any).session.pendingDocumentUploads;
+      if (Array.isArray(pending) && pending.length >= maxPendingDocuments) {
+        return res.status(409).json({ error: "Demasiados documentos pendientes" });
+      }
+      documentUpload(req, res, (error: unknown) => {
+        if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
+          return res.status(413).json({ error: "El documento supera los 20 MB" });
+        }
+        if (error) return res.status(400).json({ error: "Se requiere un solo archivo" });
+        next();
+      });
+    },
     async (req, res) => {
     try {
       if (!req.file) {
@@ -6163,19 +6193,16 @@ export async function registerRoutes(app: Express, options?: {
       const objectStorageService = new ObjectStorageService();
       const fileBuffer = req.file.buffer;
       const originalFileName = req.file.originalname || `document_${Date.now()}`;
-      const mimeType = req.file.mimetype;
+      const extension = documentTypeFor(fileBuffer, req.file.mimetype);
+      if (!extension) return res.status(415).json({ error: "Solo se permiten archivos PDF, PNG y JPEG" });
 
-      console.log(`Uploading document: ${originalFileName}, type: ${mimeType}, size: ${fileBuffer.length} bytes`);
-
-      const fileUrl = await objectStorageService.uploadDocumentDirect(fileBuffer, originalFileName, mimeType);
+      const fileUrl = await objectStorageService.uploadDocumentDirect(fileBuffer, extension);
       const session = (req as any).session;
-      session.pendingDocumentUploads = [...(session.pendingDocumentUploads || []), fileUrl].slice(-100);
+      session.pendingDocumentUploads = [...(session.pendingDocumentUploads || []), fileUrl];
       await new Promise<void>((resolve, reject) => session.save((error: Error | null) => error ? reject(error) : resolve()));
       const fileSize = fileBuffer.length < 1024 * 1024
         ? `${(fileBuffer.length / 1024).toFixed(1)} KB`
         : `${(fileBuffer.length / (1024 * 1024)).toFixed(1)} MB`;
-
-      console.log(`Document uploaded successfully: ${fileUrl}`);
 
       res.json({ fileUrl, fileName: originalFileName, fileSize });
     } catch (error) {
@@ -7369,6 +7396,7 @@ export async function registerRoutes(app: Express, options?: {
         fileSize: fileSize || null,
         uploadDate: uploadDate || new Date().toISOString().split('T')[0],
       });
+      if (!document) return res.status(409).json({ error: "Se alcanzó el límite de documentos de esta propiedad" });
       const session = (req as any).session;
       if (Array.isArray(session?.pendingDocumentUploads)) {
         session.pendingDocumentUploads = session.pendingDocumentUploads.filter((pending: string) => pending !== fileUrl);

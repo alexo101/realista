@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { useState, useEffect, useRef } from "react";
 import { useUser } from "@/contexts/user-context";
 import { Button } from "@/components/ui/button";
@@ -145,7 +146,7 @@ export function ClientConversationalMessages() {
   const pinConversation = async (inquiryId: number) => {
     try {
       setPinningConversation(inquiryId);
-      const response = await fetch(`/api/conversations/${inquiryId}/pin`, {
+      const response = await sessionFetch(`/api/conversations/${inquiryId}/pin`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -183,7 +184,7 @@ export function ClientConversationalMessages() {
   const unpinConversation = async (inquiryId: number) => {
     try {
       setPinningConversation(inquiryId);
-      const response = await fetch(`/api/conversations/${inquiryId}/pin`, {
+      const response = await sessionFetch(`/api/conversations/${inquiryId}/pin`, {
         method: 'DELETE',
         headers: {
           'Content-Type': 'application/json',
@@ -218,7 +219,7 @@ export function ClientConversationalMessages() {
 
   const markConversationAsRead = async (conversation: ClientConversation) => {
     try {
-      await fetch(`/api/conversations/${conversation.id}/read`, {
+      await sessionFetch(`/api/conversations/${conversation.id}/read`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -260,7 +261,7 @@ export function ClientConversationalMessages() {
 
     try {
       setSendingMessage(true);
-      const response = await fetch(`/api/conversations/${selectedConversation.id}/messages`, {
+      const response = await sessionFetch(`/api/conversations/${selectedConversation.id}/messages`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

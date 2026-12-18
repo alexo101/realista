@@ -249,7 +249,7 @@ export function PropertyMap({ properties, neighborhood, className }: PropertyMap
             </div>
             
             <button 
-              onClick={() => window.location.href = `/property/${selectedProperty.id}`}
+              onClick={() => window.location.href = `/property/${selectedProperty.uuid}`}
               className="w-full bg-primary text-white py-2 rounded hover:bg-primary/90 transition-colors mt-3"
             >
               Ver detalles

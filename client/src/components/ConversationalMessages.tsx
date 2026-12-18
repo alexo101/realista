@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { useState, useEffect, useRef, type MouseEvent } from "react";
 import { useUser } from "@/contexts/user-context";
 import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -158,7 +159,7 @@ export function ConversationalMessages() {
   const pinConversation = async (inquiryId: number) => {
     try {
       setPinningConversation(inquiryId);
-      const response = await fetch(`/api/conversations/${inquiryId}/pin`, {
+      const response = await sessionFetch(`/api/conversations/${inquiryId}/pin`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -198,7 +199,7 @@ export function ConversationalMessages() {
   const unpinConversation = async (inquiryId: number) => {
     try {
       setPinningConversation(inquiryId);
-      const response = await fetch(`/api/conversations/${inquiryId}/pin`, {
+      const response = await sessionFetch(`/api/conversations/${inquiryId}/pin`, {
         method: 'DELETE',
         headers: {
           'Content-Type': 'application/json',
@@ -236,7 +237,7 @@ export function ConversationalMessages() {
   // Mark messages as read when opening a conversation
   const markConversationAsRead = async (conversationId: number) => {
     try {
-      await fetch(`/api/conversations/${conversationId}/read`, {
+      await sessionFetch(`/api/conversations/${conversationId}/read`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -280,7 +281,7 @@ export function ConversationalMessages() {
 
     try {
       setSendingMessage(true);
-      const response = await fetch(`/api/conversations/${selectedConversation.id}/messages`, {
+      const response = await sessionFetch(`/api/conversations/${selectedConversation.id}/messages`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -359,7 +360,7 @@ export function ConversationalMessages() {
   // Mark conversation as read
   const markAsRead = async (conversationId: number) => {
     try {
-      await fetch(`/api/conversations/${conversationId}/read`, {
+      await sessionFetch(`/api/conversations/${conversationId}/read`, {
         method: "PATCH",
       });
       

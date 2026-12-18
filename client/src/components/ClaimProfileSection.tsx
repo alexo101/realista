@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BadgeCheck, Building2, ExternalLink, Loader2, MailCheck, MapPin, Search, User } from "lucide-react";
@@ -87,7 +88,7 @@ export function ClaimProfileSection() {
     setError(null);
     setSentTo(null);
     try {
-      const res = await fetch("/api/claims/request", {
+      const res = await sessionFetch("/api/claims/request", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },

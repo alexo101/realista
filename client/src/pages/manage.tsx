@@ -1802,7 +1802,7 @@ export default function ManagePage() {
             </div>
           )}
 
-          {currentSection === "agency-profile-old" && (!user?.isAgent || user?.agencyName) && (
+          {String(currentSection) === "agency-profile-old" && (!user?.isAgent || user?.agencyName) && (
             <div className="max-w-2xl mx-auto space-y-8">
               <div className="flex flex-col items-center">
                 <div className="w-48 h-48 rounded-md bg-gray-100 mb-4 flex items-center justify-center overflow-hidden border-2 border-primary/20">
@@ -3955,7 +3955,7 @@ export default function ManagePage() {
 
           {currentSection === "equipo" && user?.isAdmin && (
             <div data-tour="section-equipo" className="w-full min-w-0">
-              <TeamManagement agencyId={user.agencyId ? parseInt(user.agencyId) : undefined} />
+              <TeamManagement agencyId={user.agencyId || undefined} />
             </div>
           )}
 

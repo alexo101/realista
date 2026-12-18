@@ -53,6 +53,7 @@ export function AgencyForm({ agency, onSubmit, onCancel, isSubmitting }: AgencyF
   const [yearEstablished, setYearEstablished] = useState<number | undefined>(undefined);
   const [agencySupportedLanguages, setAgencySupportedLanguages] = useState<string[]>([]);
   const [agencyLogo, setAgencyLogo] = useState<string | undefined>();
+  const savedLogo = useRef<string | undefined>();
   const [city, setCity] = useState("");
   const [influenceNeighborhoods, setInfluenceNeighborhoods] = useState<string[]>([]);
   const [facebookUrl, setFacebookUrl] = useState("");
@@ -100,6 +101,7 @@ export function AgencyForm({ agency, onSubmit, onCancel, isSubmitting }: AgencyF
     setAgencyWebsite(agency.agencyWebsite || "");
     setYearEstablished(agency.yearEstablished);
     setAgencySupportedLanguages(agency.agencySupportedLanguages || []);
+    savedLogo.current = agency.agencyLogo;
     setAgencyLogo(agency.agencyLogo);
     setCity((agency as any).city || "");
     setInfluenceNeighborhoods(agency.agencyInfluenceNeighborhoods || []);
@@ -133,7 +135,7 @@ export function AgencyForm({ agency, onSubmit, onCancel, isSubmitting }: AgencyF
       agencyWebsite,
       yearEstablished,
       agencySupportedLanguages,
-      agencyLogo,
+      ...(agencyLogo !== savedLogo.current ? { agencyLogo } : {}),
       city,
       agencyInfluenceNeighborhoods: influenceNeighborhoods,
       agencySocialMedia: Object.keys(socialMedia).length > 0 ? socialMedia : undefined,
@@ -200,7 +202,9 @@ export function AgencyForm({ agency, onSubmit, onCancel, isSubmitting }: AgencyF
     if (!isValid) {
       throw new Error("VALIDATION");
     }
-    await onSubmit(buildPayload());
+    const payload = buildPayload();
+    await onSubmit(payload);
+    if (payload.agencyLogo !== undefined) savedLogo.current = payload.agencyLogo;
   }, [isValid, onSubmit, buildPayload]);
 
   const { savedFields, markChanged } = useAutosave(formData, saveAgency, {

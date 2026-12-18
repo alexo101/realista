@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { useMutation } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { sessionFetch, apiRequest } from "@/lib/queryClient";
 import { useState } from "react";
 
 const formSchema = z.object({
@@ -64,7 +64,7 @@ export function ContactForm({ propertyId, agentId }: ContactFormProps) {
       }
       
       // Enviar la consulta
-      const response = await fetch("/api/inquiries", {
+      const response = await sessionFetch("/api/inquiries", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

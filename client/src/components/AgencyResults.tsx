@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { Building, MapPin, ExternalLink, Star, Heart, Share2, Copy, Mail } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -61,10 +62,10 @@ function AgencyCard({ agency }: { agency: Agency }) {
       if (!user || !user.isClient || !agency.uuid) {
         throw new Error("Debes ser un cliente para agregar favoritos");
       }
-      const response = await fetch(`/api/clients/favorites/agencies/${agency.uuid}`, {
+      const response = await sessionFetch(`/api/clients/favorites/agencies/${agency.uuid}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientId: user.id }),
+        body: JSON.stringify({ clientId: user.id, favorite: !isFavorite }),
       });
       if (!response.ok) {
         const error = await response.json();

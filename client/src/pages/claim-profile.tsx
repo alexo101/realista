@@ -19,10 +19,10 @@ interface TokenInfo {
   emailHasAccount: boolean;
 }
 
-async function postJson(url: string, body: unknown, withCsrf = false) {
+async function postJson(url: string, body: unknown) {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const csrf = localStorage.getItem("csrfToken");
-  if (withCsrf && csrf) headers["X-CSRF-Token"] = csrf;
+  if (csrf) headers["X-CSRF-Token"] = csrf;
   const res = await fetch(url, { method: "POST", credentials: "include", headers, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   return { ok: res.ok, data };
@@ -90,7 +90,7 @@ export default function ClaimProfilePage() {
     setBusy(true);
     setMessage(null);
     try {
-      const { ok, data } = await postJson("/api/claims/complete", { token }, true);
+      const { ok, data } = await postJson("/api/claims/complete", { token });
       if (ok) {
         setDone({ invitedAgents: data.invitedAgents ?? 0, profileType: data.profileType });
       } else if (data.code === "agent_account_required") {

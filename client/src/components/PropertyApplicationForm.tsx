@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { useState, useEffect } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -190,7 +191,7 @@ export function PropertyApplicationForm({ propertyUuid, agentId, onSuccess }: Pr
       }
 
       // Send ONE inquiry (with visit info already included for guests)
-      const inquiryResponse = await fetch("/api/inquiries", {
+      const inquiryResponse = await sessionFetch("/api/inquiries", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -216,7 +217,7 @@ export function PropertyApplicationForm({ propertyUuid, agentId, onSuccess }: Pr
             clientNotes: data.message || "",
           };
 
-          const visitResponse = await fetch("/api/property-visit-requests", {
+          const visitResponse = await sessionFetch("/api/property-visit-requests", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(visitRequestData),
@@ -252,7 +253,7 @@ export function PropertyApplicationForm({ propertyUuid, agentId, onSuccess }: Pr
         // Only send update if there are changes
         if (Object.keys(updateData).length > 0) {
           try {
-            await fetch(`/api/clients/${user.id}/profile`, {
+            await sessionFetch(`/api/clients/${user.id}/profile`, {
               method: "PUT",
               credentials: "include",
               headers: { "Content-Type": "application/json" },

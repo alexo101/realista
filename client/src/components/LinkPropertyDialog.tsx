@@ -52,8 +52,8 @@ export function LinkPropertyDialog({
     queryKey: ["/api/properties", { agencyId, agentId, forLinking: true }],
     queryFn: async () => {
       const url = agencyId
-        ? `/api/properties?agencyId=${agencyId}`
-        : `/api/properties?agentId=${agentId}`;
+        ? `/api/properties?agencyId=${agencyId}&forLinking=true`
+        : `/api/properties?agentId=${agentId}&forLinking=true`;
       const response = await fetch(url, { credentials: "include" });
       if (!response.ok) throw new Error("Failed to fetch properties");
       return response.json();

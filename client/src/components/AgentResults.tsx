@@ -53,7 +53,7 @@ export function AgentResults({ results, showSkeleton }: AgentResultsProps) {
 
   // Mutation to toggle favorite status
   const toggleFavoriteMutation = useMutation({
-    mutationFn: async (agentUuid: string): Promise<{ isFavorite: boolean; message: string }> => {
+    mutationFn: async ({ agentUuid, favorite }: { agentUuid: string; favorite: boolean }): Promise<{ isFavorite: boolean; message: string }> => {
       if (!user || !user.id) {
         throw new Error("Debes iniciar sesión para agregar favoritos");
       }
@@ -64,7 +64,7 @@ export function AgentResults({ results, showSkeleton }: AgentResultsProps) {
 
       // apiRequest already returns parsed JSON, no need to call .json() again
       return await apiRequest("POST", `/api/clients/favorites/agents/${agentUuid}`, {
-        clientId: user.id
+        clientId: user.id, favorite
       });
     },
     onSuccess: (data) => {
@@ -92,7 +92,7 @@ export function AgentResults({ results, showSkeleton }: AgentResultsProps) {
     },
   });
 
-  const handleFavoriteClick = (agentUuid: string | undefined) => {
+  const handleFavoriteClick = (agentUuid: string | undefined, favorite: boolean) => {
     // If user is not logged in, redirect to login page
     if (!user) {
       toast({
@@ -123,7 +123,7 @@ export function AgentResults({ results, showSkeleton }: AgentResultsProps) {
       return;
     }
     
-    toggleFavoriteMutation.mutate(agentUuid);
+    toggleFavoriteMutation.mutate({ agentUuid, favorite });
   };
 
   if (showSkeleton) {
@@ -171,7 +171,7 @@ export function AgentResults({ results, showSkeleton }: AgentResultsProps) {
                         className={`absolute -top-2 -right-2 h-8 w-8 p-0 ${isFavorite ? "text-red-500 hover:text-red-600" : "text-gray-400 hover:text-gray-600"}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleFavoriteClick(agent.uuid);
+                          handleFavoriteClick(agent.uuid, !isFavorite);
                         }}
                         disabled={toggleFavoriteMutation.isPending}
                       >

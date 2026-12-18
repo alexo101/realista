@@ -1,3 +1,4 @@
+import { sessionFetch } from "@/lib/queryClient";
 import { useState, useEffect } from "react";
 import { useUser } from "@/contexts/user-context";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -83,7 +84,7 @@ export function InquiriesList() {
   const updateInquiryStatus = async (inquiryId: number, newStatus: string) => {
     try {
       setActionLoading(true);
-      const response = await fetch(`/api/inquiries/${inquiryId}/status`, {
+      const response = await sessionFetch(`/api/inquiries/${inquiryId}/status`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
